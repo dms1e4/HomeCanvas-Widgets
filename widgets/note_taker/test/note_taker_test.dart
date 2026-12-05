@@ -250,13 +250,13 @@ void main() {
       expect(notes.title, 'Part 1');
       final body = asked.single;
       expect(body['model'], 'qwen3.5-9b');
-      expect(
-        (body['response_format'] as Map)['type'],
-        'json_schema',
-      );
+      // No JSON grammar: llama.cpp held to one can run on writing spaces.
+      expect(body.containsKey('response_format'), isFalse);
+      expect(body['max_tokens'], 3000);
       expect(body['chat_template_kwargs'], {'enable_thinking': false});
       final user = ((body['messages'] as List).last as Map)['content'];
       expect(user, contains('Saturday 5 December 2026, 10:32'));
+      expect(user, contains('Sunday 6 December, Monday 7 December, '));
       expect(user, contains('[00:01] Hello.'));
     });
 
@@ -532,7 +532,15 @@ void main() {
       final t = taker();
       final m = await meeting(t);
       final pages = NotePages(t);
-      expect(pages.index(), contains('href="m/${m.id}"'));
+      expect(pages.index(), contains("fetch('live.json'"));
+      final live = pages.live();
+      expect(live['recording'], isFalse);
+      final listed = (live['meetings'] as List).single as Map;
+      expect(listed['id'], m.id);
+      expect(listed['stage'], 'done');
+      expect(listed['title'], 'Boiler service');
+      // Escaped by the page as text, never put in as HTML.
+      expect(pages.index(), contains('textContent'));
       final page = pages.page(m);
       expect(page, contains('Boiler service'));
       expect(page, contains('<b>Speaker 2</b>: Ring the engineer'));

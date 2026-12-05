@@ -318,6 +318,11 @@ class Meeting {
   /// The same in English, whatever the panel speaks, for the AI: the date
   /// it works out "next Monday" from.
   static String englishDate(DateTime t) {
+    return '${englishDay(t)} ${t.year}, ${hhmm(t)}';
+  }
+
+  /// "Monday 7 December", in English, for the AI.
+  static String englishDay(DateTime t) {
     const days = [
       'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
       'Sunday', //
@@ -326,8 +331,7 @@ class Meeting {
       'January', 'February', 'March', 'April', 'May', 'June', 'July',
       'August', 'September', 'October', 'November', 'December', //
     ];
-    return '${days[t.weekday - 1]} ${t.day} ${months[t.month - 1]} '
-        '${t.year}, ${hhmm(t)}';
+    return '${days[t.weekday - 1]} ${t.day} ${months[t.month - 1]}';
   }
 
   /// "24 min", "1 h 05 min".

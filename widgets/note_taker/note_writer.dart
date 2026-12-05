@@ -153,8 +153,15 @@ class NoteWriter {
         ? 'Voices told apart: ${meeting.speakers}. The labels come from '
               'telling voices apart by sound and are sometimes wrong.'
         : 'The voices were not told apart.';
+    // The week after it, written out: models count days badly.
+    final day = meeting.started;
+    final ahead = [
+      for (var i = 1; i <= 7; i++)
+        Meeting.englishDay(DateTime(day.year, day.month, day.day + i)),
+    ].join(', ');
     return 'The meeting began on ${Meeting.englishDate(meeting.started)} and '
-        'lasted ${(meeting.length.inSeconds / 60).round()} minutes. $voices\n\n'
+        'lasted ${(meeting.length.inSeconds / 60).round()} minutes. $voices '
+        'The days after it: $ahead.\n\n'
         'Transcript:\n$transcript';
   }
 
@@ -169,18 +176,18 @@ class NoteWriter {
           jsonEncode({
             'model': server.model.trim(),
             'temperature': 0.2,
+            // Notes of even a long meeting are a few hundred words. A model
+            // held to JSON can get stuck writing spaces; without a cap it
+            // goes on until its context is full, which takes many minutes.
+            'max_tokens': 3000,
             'messages': [
               {'role': 'system', 'content': system},
               {'role': 'user', 'content': user},
             ],
-            'response_format': {
-              'type': 'json_schema',
-              'json_schema': {
-                'name': 'meeting_notes',
-                'strict': true,
-                'schema': notesSchema,
-              },
-            },
+            // No response_format: llama.cpp held to a JSON grammar can
+            // write the notes and then spaces until it is cut off. Asked for
+            // JSON in the prompt, the model writes it and stops; [notesIn]
+            // takes it from whatever is round it.
             // Notes, not a chain of thought: models that think first are
             // asked not to, in the ways the local servers understand.
             'chat_template_kwargs': {'enable_thinking': false},
@@ -238,6 +245,9 @@ class NoteWriter {
     final first = choices is List && choices.isNotEmpty ? choices.first : null;
     final message = first is Map ? first['message'] : null;
     final content = message is Map ? message['content'] : null;
+    if (first is Map && first['finish_reason'] == 'length') {
+      throw const AiProblem("The AI's answer ran on too long; it will be asked again.");
+    }
     if (content is! String) {
       throw const AiProblem("The AI server's answer had nothing in it.");
     }
