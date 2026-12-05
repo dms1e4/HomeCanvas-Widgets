@@ -5,7 +5,7 @@
   "authorUrl": "https://github.com/vwillcox",
   "category": "Home lab",
   "glyph": "🎛️",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "kind": "dart",
   "entry": "streamerdeck.dart",
   "types": [
@@ -14,6 +14,6 @@
   "permissions": [
     "files"
   ],
-  "minApp": "2.0.0",
+  "minApp": "2.1.0",
   "screenshot": "screenshot.png"
 }

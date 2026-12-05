@@ -8,6 +8,7 @@ import 'package:home_canvas/dashboard/widget_registry.dart';
 import 'package:home_canvas/l10n/l10n.dart';
 import 'package:home_canvas/main.dart' show rootNavigatorKey;
 import 'package:home_canvas/services/computer_power.dart';
+import 'package:home_canvas/services/meeting_recorder.dart';
 import 'package:home_canvas/services/config_service.dart';
 import 'package:home_canvas/services/home_assistant_service.dart';
 import 'package:home_canvas/services/home_control.dart';
@@ -142,6 +143,7 @@ class StreamerDeck {
       runRoutine: house?.runRoutine,
       computer: (on) => computers.setPower(on),
       keepAwake: optional<ScreenIdleService>()?.noteInteraction,
+      meetings: optional<MeetingRecorder>(),
     );
     unawaited(link.load());
     inbox.onDeck = link.accept;
