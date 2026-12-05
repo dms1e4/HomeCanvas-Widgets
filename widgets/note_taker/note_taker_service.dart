@@ -34,6 +34,7 @@ class NoteTaker extends ChangeNotifier {
   }) : _writer = writer ?? NoteWriter.new,
        _clock = clock ?? DateTime.now {
     recorder.addListener(_onRecorder);
+    recorder.startOrStop = startOrStop;
   }
 
   final MeetingRecorder recorder;
@@ -132,6 +133,16 @@ class NoteTaker extends ChangeNotifier {
     _tick = Timer.periodic(const Duration(seconds: 15), (_) => checkTime());
     notifyListeners();
     return true;
+  }
+
+  /// Starts a meeting, or stops the one being recorded: for a key
+  /// elsewhere, a StreamerDeck key.
+  Future<void> startOrStop() async {
+    if (_current != null) {
+      await stop();
+    } else {
+      await start();
+    }
   }
 
   /// Stops recording, and has the notes written.
@@ -449,6 +460,7 @@ class NoteTaker extends ChangeNotifier {
   void dispose() {
     _gone = true;
     recorder.removeListener(_onRecorder);
+    if (recorder.startOrStop == startOrStop) recorder.startOrStop = null;
     _tick?.cancel();
     _retry?.cancel();
     super.dispose();

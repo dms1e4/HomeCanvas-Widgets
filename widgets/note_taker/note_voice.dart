@@ -7,7 +7,9 @@ import 'note_taker_service.dart';
 /// What was asked of the note taker by voice.
 enum NoteCommand { start, stop }
 
-/// "Hey canvas, take notes" and "…stop taking notes".
+/// "Hey canvas, take notes" and "…stop taking notes". Voice control rests
+/// while a meeting is recorded, so the stop is heard only where words come
+/// from elsewhere: the panel's control API.
 ///
 /// Only what says notes, a meeting or recording one: a plain "stop" is the
 /// music's, and goes on to it.

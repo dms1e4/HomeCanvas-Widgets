@@ -1,10 +1,14 @@
 # Note taker
 
 Press the red button, or say **"hey canvas, take notes"**, and the panel
-records the meeting and writes down what is said as it goes. Press **Stop**
-("hey canvas, stop taking notes"), and an AI on your own network writes the
-notes: a title, a summary, the key points, what was decided, who is to do
-what and by when, and what was left open.
+records the meeting and writes down what is said as it goes. Press **Stop**,
+and an AI on your own network writes the notes: a title, a summary, the key
+points, what was decided, who is to do what and by when, and what was left
+open.
+
+Voice control rests while it records, so nothing said in the meeting is
+taken as a command; it listens again once the recording stops. (From
+HomeCanvas 2.1 with the meeting recorder.)
 
 - **Heard on the panel.** The words are made out on the Pi by the voice
   control's speech engine (sherpa-onnx, Moonshine), as they are said. When
