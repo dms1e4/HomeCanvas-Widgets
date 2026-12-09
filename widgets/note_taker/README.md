@@ -23,7 +23,9 @@ HomeCanvas 2.1 with the meeting recorder.)
   and are written once it answers.
 - **Then:** the notes are on the panel (the tile opens them), at
   `http://<panel>/addon/note_taker/` for a phone or computer at home while
-  the dashboard editor is on, optionally sent to a paired phone or computer,
+  the dashboard editor is on (a browser signs in once, with a code the panel
+  shows; a script can send a paired device's token as a bearer token),
+  optionally sent to a paired phone or computer,
   and optionally written as a Markdown file into a folder (one that Syncthing
   or an Obsidian vault picks up, say).
 - It stops by itself after ten quiet minutes, or three hours, so a meeting

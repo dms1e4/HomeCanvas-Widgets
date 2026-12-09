@@ -140,7 +140,12 @@ let follow = true;
 addEventListener('scroll', () => { follow = innerHeight + scrollY >= document.body.scrollHeight - 40; });
 async function tick() {
   let d;
-  try { const r = await fetch('live.json', {cache: 'no-store'}); d = await r.json(); }
+  try {
+    const r = await fetch('live.json', {cache: 'no-store'});
+    // Signed out since the page was opened: the panel asks it to sign in.
+    if (r.status === 401) return location.reload();
+    d = await r.json();
+  }
   catch (_) { document.getElementById('now').replaceChildren(el('p', 'muted', W.lost)); return; }
   const now = document.getElementById('now');
   if (d.recording) {
