@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "repo": "vwillcox/HomeCanvas-Widgets",
- "commit": "f6a6bd287d321118dd26a0e1ca0b500aa5f839d2",
- "generated": "2026-11-29T10:30:50Z",
+ "commit": "9dcc94a92536a2404a7b5ca25f3db05fe5697f86",
+ "generated": "2026-12-13T13:59:08Z",
  "addons": [
   {
    "id": "air_quality",
@@ -660,6 +660,80 @@
    ]
   },
   {
+   "id": "note_taker",
+   "name": "Note taker",
+   "description": "Records a meeting with the panel's microphone and writes down what is said, on the panel. Your own AI server (LocalAI, Ollama, LM Studio) then writes the notes: a summary, decisions, and who is to do what. Say \"hey canvas, take notes\". The sound is never kept. Needs the panel's speech engine (install.sh --voice).",
+   "author": "Vincent Willcox",
+   "authorUrl": "https://github.com/vwillcox",
+   "category": "Around the house",
+   "glyph": "🎙️",
+   "version": "1.0.0",
+   "kind": "dart",
+   "entry": "note_taker.dart",
+   "types": [
+    "note_taker"
+   ],
+   "permissions": [
+    "network",
+    "files"
+   ],
+   "minApp": "2.1.0",
+   "screenshot": "screenshot.png",
+   "starts": true,
+   "files": [
+    {
+     "path": "meeting.dart",
+     "sha256": "c8eee34cac889823ff92f009551b4af1497977f729fcc9ce90e1f755fa4b9fb1",
+     "size": 10883
+    },
+    {
+     "path": "meetings_screen.dart",
+     "sha256": "237e7eacc62913a937471f1e4aa83c61007237ee1cddc9aeaca19028c204913a",
+     "size": 13936
+    },
+    {
+     "path": "note_pages.dart",
+     "sha256": "1580d0755ec861eba45dec3a146b1403071ad73e5811a9011ed647e330e32e8a",
+     "size": 11968
+    },
+    {
+     "path": "note_settings.dart",
+     "sha256": "ae83d623df983f4cd9991c3ddb09d74e397c33d5ce31e208a80192909a354882",
+     "size": 14480
+    },
+    {
+     "path": "note_store.dart",
+     "sha256": "eb14b532390ad44bde65f9ad8240db5c1a25f40ea8c29d08c8b29c53bb5fb2a9",
+     "size": 7039
+    },
+    {
+     "path": "note_taker.dart",
+     "sha256": "ee3d2322d2cd02826d921e545a1df6e1e2d2814ebb8e667cae721ce75d49fe4e",
+     "size": 2768
+    },
+    {
+     "path": "note_taker_service.dart",
+     "sha256": "cda5daea6dfcd36ff30907712b763f442427cfae166dcdd15e1e721d46461ab0",
+     "size": 14677
+    },
+    {
+     "path": "note_tile.dart",
+     "sha256": "232f2ed36ef887afe8c827ca0eb50018e0435fd71b5fb72a813915020f54ff5f",
+     "size": 14537
+    },
+    {
+     "path": "note_voice.dart",
+     "sha256": "b334ecb06f35bf7337418e8a774ea70b25f4d6c186c8e6b7daab2be3039da32d",
+     "size": 2339
+    },
+    {
+     "path": "note_writer.dart",
+     "sha256": "f8d08ad428cfa3003d3c19caa221a8e9be61421f35891b2a4474bf5c8542f24c",
+     "size": 12907
+    }
+   ]
+  },
+  {
    "id": "notes",
    "name": "Notes",
    "description": "Sticky notes for the household. Share text from the phone app, or post one from any phone on the home network at the editor’s address followed by /notes. Tap a note, then Done, to take it down.",
@@ -1181,7 +1255,7 @@
    "authorUrl": "https://github.com/vwillcox",
    "category": "Home lab",
    "glyph": "🎛️",
-   "version": "1.0.1",
+   "version": "1.1.0",
    "kind": "dart",
    "entry": "streamerdeck.dart",
    "types": [
@@ -1190,13 +1264,13 @@
    "permissions": [
     "files"
    ],
-   "minApp": "2.0.0",
+   "minApp": "2.1.0",
    "screenshot": "screenshot.png",
    "files": [
     {
      "path": "deck_link.dart",
-     "sha256": "bc7a51cccaa24dce1911d8f565f5be6a64e8ea52f2aa5e3e18f1f8f46bbb4950",
-     "size": 20915
+     "sha256": "65ec16920ad01374c097d46d8fb9cf393209655779394ad5fc912e6ddc53f2d6",
+     "size": 21942
     },
     {
      "path": "deck_model.dart",
@@ -1210,8 +1284,8 @@
     },
     {
      "path": "streamerdeck.dart",
-     "sha256": "d87d8e6a0f514bdaa29a9e768dfe6877de4470d2c1c89656c69d6cf1ff71f525",
-     "size": 12825
+     "sha256": "570cb1de2f6b91b3e221dd15fb6e271179b1107c4fb92327b6bb49fd50ec3959",
+     "size": 12931
     }
    ]
   },
