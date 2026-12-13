@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "repo": "vwillcox/HomeCanvas-Widgets",
- "commit": "9dcc94a92536a2404a7b5ca25f3db05fe5697f86",
- "generated": "2026-12-13T13:59:08Z",
+ "commit": "f7b0d079b3947f16aff0d1a5791d52714710d2de",
+ "generated": "2026-12-13T16:34:55Z",
  "addons": [
   {
    "id": "air_quality",
@@ -62,7 +62,7 @@
    "authorUrl": "https://github.com/vwillcox",
    "category": "Photos, music & TV",
    "glyph": "🎂",
-   "version": "1.0.0",
+   "version": "1.0.1",
    "kind": "dart",
    "entry": "birthdays_widget.dart",
    "types": [
@@ -74,8 +74,8 @@
    "files": [
     {
      "path": "birthdays_widget.dart",
-     "sha256": "0beb5d1d70fe958fbfba8bd266754dbf0d6cdbe431d0d85d9f4e32b755eb21a7",
-     "size": 9402
+     "sha256": "826f8a49b0f3c1744c03fef0eafdca2a4f9a2102da6f0bb1bd0ab74a6b229019",
+     "size": 15876
     }
    ]
   },
@@ -429,7 +429,7 @@
    "authorUrl": "https://github.com/vwillcox",
    "category": "Photos, music & TV",
    "glyph": "🖼️",
-   "version": "1.0.0",
+   "version": "1.0.1",
    "kind": "dart",
    "entry": "immich_widget.dart",
    "types": [
@@ -441,8 +441,8 @@
    "files": [
     {
      "path": "immich_widget.dart",
-     "sha256": "5641541fb3223c7406a7d2d8d790f1b8c36cee6e9fd48ef91db3a827b03ee8d2",
-     "size": 10349
+     "sha256": "65e9e9cc1cfdbbe596d0478a7f43474af91855b55cade4d86dec13875fae7f8c",
+     "size": 16037
     }
    ]
   },
@@ -454,7 +454,7 @@
    "authorUrl": "https://github.com/vwillcox",
    "category": "Photos, music & TV",
    "glyph": "🖼️",
-   "version": "1.0.0",
+   "version": "1.0.1",
    "kind": "dart",
    "entry": "immich_albums_widget.dart",
    "types": [
@@ -467,8 +467,8 @@
    "files": [
     {
      "path": "album_browser.dart",
-     "sha256": "f830c856653ea3e42921b4b4090cdedc5cafc19906be22936e414adfbc837346",
-     "size": 21541
+     "sha256": "220122169f2b0b1424c0222722418e16d551eb4550236422f04d9321320d1f81",
+     "size": 22294
     },
     {
      "path": "album_screen.dart",
@@ -490,7 +490,7 @@
    "authorUrl": "https://github.com/vwillcox",
    "category": "Photos, music & TV",
    "glyph": "🗂️",
-   "version": "1.0.0",
+   "version": "1.0.1",
    "kind": "dart",
    "entry": "immich_library_widget.dart",
    "types": [
@@ -502,8 +502,8 @@
    "files": [
     {
      "path": "immich_library_widget.dart",
-     "sha256": "24c3332ede8eebeab6ae7aabf774d65b7cc95d233a6e69c7df4a5dff7ee79069",
-     "size": 7751
+     "sha256": "8d6d75c90c7848e0b5c3aa64460f20c1cfe5aeef392246ad4f5979e635c90e0b",
+     "size": 14252
     }
    ]
   },
@@ -616,7 +616,7 @@
    "authorUrl": "https://github.com/vwillcox",
    "category": "Photos, music & TV",
    "glyph": "📸",
-   "version": "1.0.0",
+   "version": "1.0.1",
    "kind": "dart",
    "entry": "memories_widget.dart",
    "types": [
@@ -628,8 +628,8 @@
    "files": [
     {
      "path": "memories_widget.dart",
-     "sha256": "25ff99dbd9af7cd1c5a47d74fc526ef5b3d421e8dea4ffa655a0e4ab7ce32aca",
-     "size": 11167
+     "sha256": "67e3a77bd71b86724551f31c2d83fe95efd0f1e043f67064f05b747e186f4c73",
+     "size": 16804
     }
    ]
   },
@@ -1946,7 +1946,7 @@
    "authorUrl": "https://github.com/vwillcox",
    "category": "Home lab",
    "glyph": "⬆️",
-   "version": "1.0.0",
+   "version": "1.0.1",
    "kind": "dart",
    "entry": "updates_widget.dart",
    "types": [
@@ -1958,8 +1958,8 @@
    "files": [
     {
      "path": "updates_widget.dart",
-     "sha256": "02c239a4414a55471f161f41fbaa45d25f4aa83813ce3fe2c4c5521996085a69",
-     "size": 11104
+     "sha256": "ed018449570b129938ef35a351d1d7cbe21f2d1e08bf59df54a340f3c30bd56e",
+     "size": 11988
     }
    ]
   },
