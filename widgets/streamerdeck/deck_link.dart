@@ -9,6 +9,7 @@ import 'package:home_canvas/app_paths.dart';
 import 'package:home_canvas/services/computer_power.dart';
 import 'package:home_canvas/services/home_assistant_service.dart';
 import 'package:home_canvas/services/local_network.dart';
+import 'package:home_canvas/services/meeting_recorder.dart';
 import 'package:home_canvas/services/private_file.dart';
 import 'package:home_canvas/services/routines.dart';
 import 'deck_model.dart';
@@ -39,6 +40,7 @@ class DeckLink extends ChangeNotifier {
     this.runRoutine,
     required this.computer,
     this.keepAwake,
+    this.meetings,
     String? folder,
     String? cacheFolder,
   }) : _file = File(p.join(folder ?? AppPaths.config, 'deck.json')),
@@ -55,6 +57,20 @@ class DeckLink extends ChangeNotifier {
 
   /// Told now and then while the deck is open, so the screen stays on.
   final void Function()? keepAwake;
+
+  /// The panel's meeting recorder, for a Note taker key: lit while a
+  /// meeting is recorded. Null on a HomeCanvas from before it had one.
+  final MeetingRecorder? meetings;
+  bool _recording = false;
+
+  // The recorder tells of every change, its meter five times a second; the
+  // deck only of starting and stopping.
+  void _onMeetings() {
+    final now = meetings?.busy ?? false;
+    if (now == _recording) return;
+    _recording = now;
+    notifyListeners();
+  }
 
   final File _file;
   final File _ownerFile;
@@ -176,6 +192,7 @@ class DeckLink extends ChangeNotifier {
   // --- Keys ----------------------------------------------------------------
 
   int stateOf(DeckKey key) {
+    if (key.action == 'hc.notes') return (meetings?.busy ?? false) ? 1 : 0;
     if (key.action == 'hc.ha.toggle') {
       final e = home.entity(key.setting('entity'));
       if (e != null) return e.on ? 1 : 0;
@@ -281,6 +298,14 @@ class DeckLink extends ChangeNotifier {
           if (r == null) return false;
           run(r);
           return true;
+        case 'hc.notes':
+          final go = meetings?.startOrStop;
+          if (go == null) {
+            why = 'There is no Note taker on this panel to start; add it on the Add-ons page';
+            return false;
+          }
+          await go();
+          return true;
         case 'hc.pc':
           _flash(id, DeckFx.busy);
           final on = text('do') != 'off';
@@ -349,6 +374,8 @@ class DeckLink extends ChangeNotifier {
     });
     keepAwake?.call();
     home.addListener(notifyListeners);
+    _recording = meetings?.busy ?? false;
+    meetings?.addListener(_onMeetings);
   }
 
   /// Off the screen: nothing more runs for it.
@@ -358,6 +385,7 @@ class DeckLink extends ChangeNotifier {
     _poll?.cancel();
     _poll = null;
     home.removeListener(notifyListeners);
+    meetings?.removeListener(_onMeetings);
     _send({'t': 'close'});
   }
 

@@ -1,0 +1,21 @@
+{
+  "name": "Note taker",
+  "description": "Records a meeting with the panel's microphone and writes down what is said, on the panel. Your own AI server (LocalAI, Ollama, LM Studio) then writes the notes: a summary, decisions, and who is to do what. Say \"hey canvas, take notes\". The sound is never kept. Needs the panel's speech engine (install.sh --voice).",
+  "author": "Vincent Willcox",
+  "authorUrl": "https://github.com/vwillcox",
+  "category": "Around the house",
+  "glyph": "🎙️",
+  "version": "1.0.0",
+  "kind": "dart",
+  "entry": "note_taker.dart",
+  "types": [
+    "note_taker"
+  ],
+  "permissions": [
+    "network",
+    "files"
+  ],
+  "minApp": "2.1.0",
+  "screenshot": "screenshot.png",
+  "starts": true
+}
