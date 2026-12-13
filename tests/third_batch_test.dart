@@ -190,6 +190,11 @@ void main() {
       config.config.homeAssistant
         ..baseUrl = 'http://ha.local:8123'
         ..token = 'x';
+      // A made-up Immich: without one, its tiles only say they are not
+      // connected, and the library's figures would not be drawn.
+      config.config
+        ..immichUrl = 'https://photos.example'
+        ..apiKey = 'made-up-key';
       ha = HomeAssistantService(config)
         ..debugSet([
           const HaEntity(

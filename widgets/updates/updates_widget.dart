@@ -75,17 +75,40 @@ class _UpdatesWidgetState extends State<UpdatesWidget>
 
   bool _on(String key) => widget.w.option(key, true);
 
+  late final ImmichService _immich = context.read<ImmichService>();
+
+  /// Immich is looked at only on a panel that has one. Without, neither it
+  /// nor GitHub is asked, and it has no row: the dashboard needs no Immich.
+  bool get _immichOn => _on('immich') && _immich.config.isConfigured;
+  bool _wasConnected = false;
+
   @override
   void initState() {
     super.initState();
+    // Connected later, from Settings: looked at then, without a restart.
+    _immich.config.addListener(_connectionChanged);
+    _wasConnected = _immich.config.isConfigured;
     WidgetsBinding.instance.addPostFrameCallback((_) => _refresh());
     _timer = everyWhileShown(const Duration(minutes: 30), () => _refresh());
   }
 
   @override
   void dispose() {
+    _immich.config.removeListener(_connectionChanged);
     _timer?.cancel();
     super.dispose();
+  }
+
+  void _connectionChanged() {
+    final connected = _immich.config.isConfigured;
+    if (!mounted || connected == _wasConnected) return;
+    _wasConnected = connected;
+    // Another server may run another version.
+    _runningImmich = null;
+    unawaited(() async {
+      if (_immichOn) await _checkImmich();
+      if (mounted) setState(() {});
+    }());
   }
 
   Future<void> _refresh() async {
@@ -93,7 +116,7 @@ class _UpdatesWidgetState extends State<UpdatesWidget>
     if (_on('homeAssistant')) {
       unawaited(context.read<HomeAssistantService>().refresh());
     }
-    if (_on('immich')) await _checkImmich();
+    if (_immichOn) await _checkImmich();
     if (mounted) setState(() {});
   }
 
@@ -104,7 +127,7 @@ class _UpdatesWidgetState extends State<UpdatesWidget>
       return;
     }
     try {
-      _runningImmich = await context.read<ImmichService>().serverVersion();
+      _runningImmich = await _immich.serverVersion();
     } catch (_) {}
     final cached = _latestImmich;
     if (cached != null &&
@@ -125,7 +148,7 @@ class _UpdatesWidgetState extends State<UpdatesWidget>
   List<PendingUpdate> _pending(BuildContext context) {
     final out = <PendingUpdate>[];
     final latest = _latestImmich?.$1, running = _runningImmich;
-    if (_on('immich') &&
+    if (_immichOn &&
         latest != null &&
         running != null &&
         isNewer(latest, running)) {

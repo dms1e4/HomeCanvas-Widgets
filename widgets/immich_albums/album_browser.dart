@@ -180,6 +180,35 @@ mixin AlbumsLoading<T extends StatefulWidget> on State<T> {
   /// Whether there is an Immich to ask. The albums need one; the dashboard
   /// does not, so a panel may well have none yet.
   bool get connected => immich.config.isConfigured;
+  bool _wasConnected = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Connected later — from Settings as much as from the button here —
+    // the albums load then, rather than a spinner until the next refresh.
+    immich.config.addListener(_connectionChanged);
+    _wasConnected = connected;
+  }
+
+  @override
+  void dispose() {
+    immich.config.removeListener(_connectionChanged);
+    super.dispose();
+  }
+
+  void _connectionChanged() {
+    if (!mounted || connected == _wasConnected) return;
+    _wasConnected = connected;
+    if (connected) {
+      unawaited(loadFast());
+    } else {
+      setState(() {
+        albums = null;
+        error = null;
+      });
+    }
+  }
 
   /// Paints from the disk cache immediately (instant cold start), then
   /// refreshes from the server in the background.
@@ -267,7 +296,8 @@ mixin AlbumsLoading<T extends StatefulWidget> on State<T> {
           'Give the panel your Immich server’s address and an API key.',
         ),
         FilledButton.icon(
-          onPressed: () => connectImmich(context, then: loadFast),
+          // Loads once it is set: the connection is listened for.
+          onPressed: () => connectImmich(context),
           icon: const Icon(Icons.link_rounded),
           label: Text(
             tr('widget.immich_albums.connect', 'Connect to Immich'),
