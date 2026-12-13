@@ -5,10 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:home_canvas/models/immich_models.dart';
+import 'package:home_canvas/screens/setup_screen.dart';
 import 'package:home_canvas/services/immich_service.dart';
 import 'package:home_canvas/services/retry_schedule.dart';
 import 'package:home_canvas/widgets/remote_image.dart';
+import 'package:home_canvas/dashboard/dashboard_theme.dart';
 import 'package:home_canvas/dashboard/widget_registry.dart';
+import 'package:home_canvas/dashboard/widgets/tile_bits.dart';
 import 'package:home_canvas/widgets/pause_when_hidden.dart';
 import 'package:home_canvas/l10n/l10n.dart';
 
@@ -55,11 +58,44 @@ class _DashboardImmichWidgetState extends State<DashboardImmichWidget>
 
   String get _sourceKey => '$_source/$_albumId';
 
+  late final ImmichService _immich = context.read<ImmichService>();
+
+  /// Whether the panel has an Immich to ask. The dashboard needs none, so a
+  /// panel may well have none yet: then nothing is asked, and nothing
+  /// retried, until one is connected.
+  bool get _connected => _immich.config.isConfigured;
+  bool _wasConnected = false;
+
   @override
   void initState() {
     super.initState();
+    // Connected later, from Settings or the tile's own button: loads then,
+    // without a restart.
+    _immich.config.addListener(_connectionChanged);
+    _wasConnected = _connected;
+    if (_connected) _start();
+  }
+
+  void _start() {
     unawaited(_load());
     _restartTimer();
+  }
+
+  void _connectionChanged() {
+    if (!mounted || _connected == _wasConnected) return;
+    _wasConnected = _connected;
+    if (_connected) {
+      _retry.reset();
+      _start();
+      return;
+    }
+    _timer?.cancel();
+    _retryTimer?.cancel();
+    setState(() {
+      _pool = const [];
+      _loading = true;
+      _error = null;
+    });
   }
 
   @override
@@ -72,6 +108,7 @@ class _DashboardImmichWidgetState extends State<DashboardImmichWidget>
 
   @override
   void dispose() {
+    _immich.config.removeListener(_connectionChanged);
     _timer?.cancel();
     _retryTimer?.cancel();
     super.dispose();
@@ -93,13 +130,14 @@ class _DashboardImmichWidgetState extends State<DashboardImmichWidget>
   void _restartTimer() {
     _timer?.cancel();
     final seconds = _everySeconds;
-    if (seconds <= 0) return;
+    if (seconds <= 0 || !_connected) return;
     _timer = Timer.periodic(Duration(seconds: seconds), (_) {
       if (shown) _advance();
     });
   }
 
   Future<void> _load() async {
+    if (!_connected) return;
     final key = _sourceKey;
     _fetchedFor = key;
     setState(() {
@@ -107,7 +145,7 @@ class _DashboardImmichWidgetState extends State<DashboardImmichWidget>
       _error = null;
     });
     try {
-      final immich = context.read<ImmichService>();
+      final immich = _immich;
       final assets = _source == 'album' && _albumId.isNotEmpty
           ? await immich.getAlbumAssets(_albumId)
           : await immich.getRandomAssets(count: 24);
@@ -153,6 +191,8 @@ class _DashboardImmichWidgetState extends State<DashboardImmichWidget>
     final t = widget.w.theme;
     final fit = widget.w.option('fill', true) ? BoxFit.cover : BoxFit.contain;
     final showCaption = widget.w.option('caption', false);
+
+    if (!_connected) return _NotConnected(theme: t);
 
     if (_loading && _pool.isEmpty) {
       return Center(
@@ -260,6 +300,115 @@ class _DashboardImmichWidgetState extends State<DashboardImmichWidget>
             ),
         ],
       ),
+    );
+  }
+}
+
+/// What the tile shows on a panel with no Immich, asking nothing of it
+/// meanwhile. The words are the albums tile's, so every language has them;
+/// a tile with room for it offers the way to connect one too.
+class _NotConnected extends StatelessWidget {
+  const _NotConnected({required this.theme});
+
+  final DashboardTheme theme;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = theme;
+    final tileFont = DefaultTextStyle.of(context).style;
+    return LayoutBuilder(
+      builder: (context, c) {
+        // The help and a button want about a two-by-two tile; a smaller one
+        // has the words alone.
+        final roomy = c.maxWidth >= 240 && c.maxHeight >= 190;
+        final width = (c.maxWidth - 16).clamp(40.0, roomy ? 320.0 : 260.0);
+        Text words(String s, double size, Color colour, [FontWeight? weight]) =>
+            Text(
+              tileCased(t, s),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: colour,
+                fontSize: size,
+                fontWeight: weight,
+                height: 1.3,
+                letterSpacing: t.isLcars ? 0.8 : null,
+              ),
+            );
+        final notConnected = tr(
+          'widget.immich_albums.notConnected',
+          'Not connected to Immich',
+        );
+        return Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: SizedBox(
+              width: width,
+              child: !roomy
+                  ? words(notConnected, 15, t.textSecondary)
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.link_off_rounded,
+                          size: 30,
+                          color: t.textSecondary,
+                        ),
+                        const SizedBox(height: 10),
+                        words(notConnected, 18, t.textPrimary, FontWeight.w600),
+                        const SizedBox(height: 6),
+                        words(
+                          tr(
+                            'widget.immich_albums.connectHow',
+                            'Give the panel your Immich server’s address and an API key.',
+                          ),
+                          13,
+                          t.textSecondary,
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          // The same screen as Settings opens. Once it has
+                          // been set, the tile hears of it and loads.
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<bool>(
+                              builder: (_) => const SetupScreen(),
+                            ),
+                          ),
+                          icon: const Icon(Icons.link_rounded, size: 20),
+                          label: Text(
+                            tileCased(
+                              t,
+                              tr(
+                                'widget.immich_albums.connect',
+                                'Connect to Immich',
+                              ),
+                            ),
+                          ),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: t.accent,
+                            foregroundColor: t.onAccent,
+                            shape: t.isLcars
+                                ? const RoundedRectangleBorder()
+                                : const StadiumBorder(),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 14,
+                            ),
+                            // In the tile's own lettering: a button
+                            // otherwise takes the app's.
+                            textStyle: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              fontFamily: tileFont.fontFamily,
+                              fontFamilyFallback: tileFont.fontFamilyFallback,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

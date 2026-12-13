@@ -235,6 +235,11 @@ void main() {
       config.config.homeAssistant
         ..baseUrl = 'http://ha.local:8123'
         ..token = 'x';
+      // A made-up Immich: without one, its tiles only say they are not
+      // connected, and the birthdays and Immich's update would not be drawn.
+      config.config
+        ..immichUrl = 'https://photos.example'
+        ..apiKey = 'made-up-key';
       chores = ChoresService(persist: false);
       ha = HomeAssistantService(config)
         ..debugSet([

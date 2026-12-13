@@ -5,7 +5,7 @@
   "authorUrl": "https://github.com/vwillcox",
   "category": "Home lab",
   "glyph": "⬆️",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "dart",
   "entry": "updates_widget.dart",
   "types": [
