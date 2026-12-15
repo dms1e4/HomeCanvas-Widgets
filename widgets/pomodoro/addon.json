@@ -1,0 +1,17 @@
+{
+  "name": "Pomodoro",
+  "description": "Timer Pomodoro: sessioni di lavoro con pause brevi e una pausa lunga ogni giro. Si avvia, si mette in pausa e si salta con un tocco.",
+  "author": "Simone",
+  "authorUrl": "https://github.com/dms1e4",
+  "category": "Time & day",
+  "glyph": "🍅",
+  "version": "1.0.0",
+  "kind": "dart",
+  "entry": "pomodoro.dart",
+  "types": [
+    "pomodoro"
+  ],
+  "permissions": [],
+  "minApp": "2.0.0",
+  "screenshot": "screenshot.png"
+}
