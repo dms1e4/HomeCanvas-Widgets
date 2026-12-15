@@ -1,10 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 
 import 'package:home_canvas/dashboard/dashboard_model.dart';
 import 'package:home_canvas/dashboard/dashboard_theme.dart';
 import 'package:home_canvas/dashboard/widget_registry.dart';
 import 'package:home_canvas/dashboard/widgets/custom/addons/pomodoro/pomodoro.dart';
+import 'package:home_canvas/services/config_service.dart';
+import 'package:home_canvas/services/dashboard_service.dart';
+import 'package:home_canvas/services/timer_sounds.dart';
 
 PomodoroClock makeClock({
   int focus = 25,
@@ -23,6 +29,36 @@ PomodoroClock makeClock({
 );
 
 final start = DateTime(2026, 1, 1, 9);
+
+/// A TimerSounds that records what it is asked to play, without an audio
+/// device or any files.
+class FakeTimerSounds extends TimerSounds {
+  FakeTimerSounds()
+    : super(
+        uploadDir: '/tmp/pomodoro-test-sounds',
+        cacheDir: '/tmp/pomodoro-test-sounds-cache',
+      );
+
+  final played = <({String sound, double volume})>[];
+  int stops = 0;
+  bool hold = false;
+  Completer<void>? _ringing;
+
+  @override
+  Future<void> play(String id, {double volume = 100}) async {
+    played.add((sound: id, volume: volume));
+    if (!hold) return;
+    _ringing = Completer<void>();
+    await _ringing!.future;
+  }
+
+  @override
+  Future<void> stop() async {
+    stops++;
+    final ringing = _ringing;
+    if (ringing != null && !ringing.isCompleted) ringing.complete();
+  }
+}
 
 void main() {
   group('PomodoroClock', () {
@@ -246,6 +282,19 @@ void main() {
       expect(c.remaining, const Duration(minutes: 20));
     });
 
+    test('finished counts phases that ran out, not skipped ones', () {
+      final c = makeClock();
+      expect(c.finished, 0);
+      c.start(start);
+      c.tick(start.add(const Duration(minutes: 25)));
+      expect(c.finished, 1);
+      // Skip the short break at minute 27; the next focus ends at minute 52.
+      c.skip(start.add(const Duration(minutes: 27)));
+      expect(c.finished, 1);
+      c.tick(start.add(const Duration(minutes: 52)));
+      expect(c.finished, 2);
+    });
+
     test('format shows mm:ss, rounding the last part-second up', () {
       expect(formatPomodoroClock(const Duration(minutes: 25)), '25:00');
       expect(
@@ -267,37 +316,54 @@ void main() {
     Future<void> showTile(
       WidgetTester tester, {
       String? id,
+      String? slotKey,
       Map<String, dynamic> options = const {},
       Size size = const Size(420, 240),
       DateTime Function()? now,
+      Future<void> Function(String sound)? playSound,
+      Future<void> Function()? stopSound,
+      ConfigService? configService,
+      DashboardService? dashboardService,
     }) {
       final wid = id ?? 'p${nextId++}';
-      return tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Center(
-              child: SizedBox(
-                width: size.width,
-                height: size.height,
-                child: PomodoroWidget(
-                  key: ValueKey(wid),
-                  w: DashboardWidgetContext(
-                    config: DashboardWidgetConfig(
-                      id: wid,
-                      type: 'pomodoro',
-                      x: 0,
-                      y: 0,
-                      width: 3,
-                      height: 2,
-                      options: Map.of(options),
-                    ),
-                    theme: kBuiltInThemes.first,
+      final app = MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: size.width,
+              height: size.height,
+              child: PomodoroWidget(
+                key: ValueKey(slotKey ?? wid),
+                w: DashboardWidgetContext(
+                  config: DashboardWidgetConfig(
+                    id: wid,
+                    type: 'pomodoro',
+                    x: 0,
+                    y: 0,
+                    width: 3,
+                    height: 2,
+                    options: Map.of(options),
                   ),
-                  now: now,
+                  theme: kBuiltInThemes.first,
                 ),
+                now: now,
+                playSound: playSound,
+                stopSound: stopSound,
               ),
             ),
           ),
+        ),
+      );
+      if (configService == null) return tester.pumpWidget(app);
+      return tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<ConfigService>.value(value: configService),
+            ChangeNotifierProvider<DashboardService>.value(
+              value: dashboardService!,
+            ),
+          ],
+          child: app,
         ),
       );
     }
@@ -353,7 +419,7 @@ void main() {
       expect(find.text('Running'), findsOneWidget);
 
       now = now.add(const Duration(seconds: 61));
-      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(seconds: 1));
       expect(find.text('23:59'), findsOneWidget);
 
       await tapKey(tester, 'pomodoro-toggle');
@@ -366,7 +432,7 @@ void main() {
 
       await tapKey(tester, 'pomodoro-toggle');
       now = now.add(const Duration(seconds: 2));
-      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(seconds: 1));
       expect(find.text('23:57'), findsOneWidget);
       expect(find.text('Running'), findsOneWidget);
       await close(tester);
@@ -379,7 +445,7 @@ void main() {
       await showTile(tester, now: () => now);
       await tapKey(tester, 'pomodoro-toggle');
       now = now.add(const Duration(seconds: 30));
-      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(seconds: 1));
       expect(find.text('24:30'), findsOneWidget);
 
       await tapKey(tester, 'pomodoro-reset');
@@ -400,7 +466,7 @@ void main() {
       await showTile(tester, now: () => now);
       await tapKey(tester, 'pomodoro-toggle');
       now = now.add(const Duration(minutes: 25));
-      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(seconds: 1));
       expect(find.text('Short break'), findsOneWidget);
       expect(find.text('05:00'), findsOneWidget);
       expect(find.text('Running'), findsOneWidget);
@@ -412,7 +478,7 @@ void main() {
       await showTile(tester, options: {'autoStart': false}, now: () => now);
       await tapKey(tester, 'pomodoro-toggle');
       now = now.add(const Duration(minutes: 25));
-      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(seconds: 1));
       expect(find.text('Short break'), findsOneWidget);
       expect(find.text('05:00'), findsOneWidget);
       expect(find.text('Ready'), findsOneWidget);
@@ -434,7 +500,7 @@ void main() {
       await showTile(tester, id: 'reconfigured', now: () => now);
       await tapKey(tester, 'pomodoro-toggle');
       now = now.add(const Duration(minutes: 3));
-      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(seconds: 1));
       expect(find.text('22:00'), findsOneWidget);
 
       await showTile(
@@ -456,7 +522,7 @@ void main() {
       await showTile(tester, id: 'kept', now: () => now);
       await tapKey(tester, 'pomodoro-toggle');
       now = now.add(const Duration(minutes: 1));
-      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(seconds: 1));
       expect(find.text('24:00'), findsOneWidget);
 
       // The panel drops the tile of a page that is no longer on screen.
@@ -471,7 +537,7 @@ void main() {
 
       // And it is still ticking after coming back.
       now = now.add(const Duration(seconds: 1));
-      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(seconds: 1));
       expect(find.text('19:59'), findsOneWidget);
       await close(tester);
     });
@@ -483,7 +549,7 @@ void main() {
       expect(find.text('Focus'), findsOneWidget);
       await tapKey(tester, 'pomodoro-toggle');
       now = now.add(const Duration(seconds: 5));
-      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(seconds: 1));
       expect(find.text('24:55'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await close(tester);
@@ -492,6 +558,334 @@ void main() {
     testWidgets('fits a large wide tile too', (tester) async {
       await showTile(tester, size: const Size(900, 300));
       expect(find.text('25:00'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await close(tester);
+    });
+
+    testWidgets('ticks once a second', (tester) async {
+      var now = DateTime(2026, 1, 1, 9);
+      await showTile(tester, id: 'tick-rate', now: () => now);
+      await tapKey(tester, 'pomodoro-toggle');
+      now = now.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('25:00'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('24:59'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('takes up the other clock when the tile is handed a new id', (
+      tester,
+    ) async {
+      var now = DateTime(2026, 1, 1, 9);
+      await showTile(tester, id: 'swap-a', slotKey: 'slot', now: () => now);
+      await tapKey(tester, 'pomodoro-toggle');
+      now = now.add(const Duration(minutes: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('24:00'), findsOneWidget);
+
+      // Same tile, now showing another widget's configuration and clock.
+      await showTile(tester, id: 'swap-b', slotKey: 'slot', now: () => now);
+      await tester.pump();
+      expect(find.text('25:00'), findsOneWidget);
+      expect(find.text('Ready'), findsOneWidget);
+      await tapKey(tester, 'pomodoro-toggle');
+      now = now.add(const Duration(minutes: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('24:00'), findsOneWidget);
+
+      // Handed back to the first: its clock ran on while hidden, catches up,
+      // and its ticker starts again.
+      now = now.add(const Duration(minutes: 1));
+      await showTile(tester, id: 'swap-a', slotKey: 'slot', now: () => now);
+      await tester.pump();
+      expect(find.text('22:00'), findsOneWidget);
+      expect(find.text('Running'), findsOneWidget);
+      now = now.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('21:59'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('plays the chosen sound once when a phase runs out', (
+      tester,
+    ) async {
+      var now = DateTime(2026, 1, 1, 9);
+      final played = <String>[];
+      var stops = 0;
+      await showTile(
+        tester,
+        id: 'sound-once',
+        options: {'sound': 'bell'},
+        now: () => now,
+        playSound: (sound) async => played.add(sound),
+        stopSound: () async => stops++,
+      );
+      await tapKey(tester, 'pomodoro-toggle');
+      now = now.add(const Duration(minutes: 25));
+      await tester.pump(const Duration(seconds: 1));
+      expect(played, ['bell']);
+      expect(find.text('Short break'), findsOneWidget);
+      expect(find.text('Running'), findsOneWidget);
+
+      // Still the same phase one second later: no second sound.
+      now = now.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(played, ['bell']);
+
+      // The break ending plays again; skipping a phase does not.
+      now = now.add(const Duration(minutes: 4, seconds: 59));
+      await tester.pump(const Duration(seconds: 1));
+      expect(played, ['bell', 'bell']);
+      expect(find.text('Focus'), findsOneWidget);
+      now = now.add(const Duration(minutes: 2));
+      await tapKey(tester, 'pomodoro-skip');
+      expect(played, ['bell', 'bell']);
+      expect(stops, 0);
+      await close(tester);
+    });
+
+    testWidgets('stays quiet with sound off', (tester) async {
+      var now = DateTime(2026, 1, 1, 9);
+      final played = <String>[];
+      await showTile(
+        tester,
+        id: 'sound-off',
+        options: {'sound': 'none'},
+        now: () => now,
+        playSound: (sound) async => played.add(sound),
+      );
+      await tapKey(tester, 'pomodoro-toggle');
+      now = now.add(const Duration(minutes: 25));
+      await tester.pump(const Duration(seconds: 1));
+      expect(played, isEmpty);
+      await close(tester);
+    });
+
+    testWidgets('any touch silences the sound without touching the timer', (
+      tester,
+    ) async {
+      var now = DateTime(2026, 1, 1, 9);
+      final played = <String>[];
+      var stops = 0;
+      final ringing = Completer<void>();
+      await showTile(
+        tester,
+        id: 'sound-touch',
+        now: () => now,
+        playSound: (sound) async {
+          played.add(sound);
+          await ringing.future;
+        },
+        stopSound: () async {
+          stops++;
+          if (!ringing.isCompleted) ringing.complete();
+        },
+      );
+      await tapKey(tester, 'pomodoro-toggle');
+      now = now.add(const Duration(minutes: 25));
+      await tester.pump(const Duration(seconds: 1));
+      expect(played, ['chime']);
+      expect(find.text('05:00'), findsOneWidget);
+
+      await tester.tap(find.text('05:00'));
+      await tester.pump();
+      expect(stops, 1);
+      expect(find.text('05:00'), findsOneWidget);
+      expect(find.text('Running'), findsOneWidget);
+
+      // Already silent: another touch does not stop anything again.
+      await tester.tap(find.text('05:00'));
+      await tester.pump();
+      expect(stops, 1);
+      await close(tester);
+    });
+
+    testWidgets('catches up in silence and sounds once when its page returns', (
+      tester,
+    ) async {
+      var now = DateTime(2026, 1, 1, 9);
+      final played = <String>[];
+      await showTile(
+        tester,
+        id: 'sound-late',
+        now: () => now,
+        playSound: (sound) async => played.add(sound),
+      );
+      await tapKey(tester, 'pomodoro-toggle');
+      now = now.add(const Duration(minutes: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('24:00'), findsOneWidget);
+      await close(tester);
+
+      // Away past the focus (ends at 9:25) and the short break (ends 9:30),
+      // ten minutes into the second focus.
+      now = now.add(const Duration(minutes: 39));
+      await showTile(
+        tester,
+        id: 'sound-late',
+        now: () => now,
+        playSound: (sound) async => played.add(sound),
+      );
+      await tester.pump();
+      expect(played, ['chime']);
+      expect(find.text('Focus'), findsOneWidget);
+      expect(find.text('15:00'), findsOneWidget);
+      expect(find.text('Running'), findsOneWidget);
+
+      now = now.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(played, ['chime']);
+      expect(find.text('14:59'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('sounds at the timers volume and respects Do Not Disturb', (
+      tester,
+    ) async {
+      var now = DateTime(2026, 1, 1, 9);
+      final config = ConfigService();
+      config.config.shareInbox.timerVolume = 60;
+      final dashboard = DashboardService(config);
+      final sounds = FakeTimerSounds();
+      dashboard.timerSounds = sounds;
+      await showTile(
+        tester,
+        id: 'loud',
+        now: () => now,
+        configService: config,
+        dashboardService: dashboard,
+      );
+      await tapKey(tester, 'pomodoro-toggle');
+      now = now.add(const Duration(minutes: 25));
+      await tester.pump(const Duration(seconds: 1));
+      expect(sounds.played, [(sound: 'chime', volume: 60.0)]);
+      await close(tester);
+
+      var mutedNow = DateTime(2026, 1, 1, 9);
+      final mutedConfig = ConfigService();
+      mutedConfig.config.shareInbox
+        ..timerVolume = 60
+        ..dndMuted = true;
+      final mutedDashboard = DashboardService(mutedConfig);
+      final mutedSounds = FakeTimerSounds();
+      mutedDashboard.timerSounds = mutedSounds;
+      await showTile(
+        tester,
+        id: 'muted',
+        now: () => mutedNow,
+        configService: mutedConfig,
+        dashboardService: mutedDashboard,
+      );
+      await tapKey(tester, 'pomodoro-toggle');
+      mutedNow = mutedNow.add(const Duration(minutes: 25));
+      await tester.pump(const Duration(seconds: 1));
+      expect(mutedSounds.played, isEmpty);
+      await close(tester);
+    });
+
+    testWidgets('a touch stops the panel sound player', (tester) async {
+      var now = DateTime(2026, 1, 1, 9);
+      final config = ConfigService();
+      final dashboard = DashboardService(config);
+      final sounds = FakeTimerSounds()..hold = true;
+      dashboard.timerSounds = sounds;
+      await showTile(
+        tester,
+        id: 'stop-player',
+        now: () => now,
+        configService: config,
+        dashboardService: dashboard,
+      );
+      await tapKey(tester, 'pomodoro-toggle');
+      now = now.add(const Duration(minutes: 25));
+      await tester.pump(const Duration(seconds: 1));
+      expect(sounds.played, hasLength(1));
+
+      await tester.tap(find.text('05:00'));
+      await tester.pump();
+      expect(sounds.stops, 1);
+      expect(find.text('Running'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('reset and skip are 48 by 48 beside a wider start button', (
+      tester,
+    ) async {
+      var now = DateTime(2026, 1, 1, 9);
+      await showTile(
+        tester,
+        id: 'layout-2x2',
+        size: const Size(320, 300),
+        now: () => now,
+      );
+      final reset = tester.getSize(
+        find.byKey(const ValueKey('pomodoro-reset')),
+      );
+      final skip = tester.getSize(find.byKey(const ValueKey('pomodoro-skip')));
+      final toggle = tester.getSize(
+        find.byKey(const ValueKey('pomodoro-toggle')),
+      );
+      expect(reset, const Size(48, 48));
+      expect(skip, const Size(48, 48));
+      expect(toggle.height, greaterThanOrEqualTo(48));
+      expect(toggle.width, greaterThan(reset.width));
+      await tapKey(tester, 'pomodoro-toggle');
+      expect(find.text('Running'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await close(tester);
+    });
+
+    testWidgets('controls stay touch-sized on a 3×2 tile', (tester) async {
+      await showTile(tester, id: 'layout-3x2', size: const Size(480, 300));
+      final reset = tester.getSize(
+        find.byKey(const ValueKey('pomodoro-reset')),
+      );
+      final skip = tester.getSize(find.byKey(const ValueKey('pomodoro-skip')));
+      final toggle = tester.getSize(
+        find.byKey(const ValueKey('pomodoro-toggle')),
+      );
+      expect(reset, const Size(48, 48));
+      expect(skip, const Size(48, 48));
+      expect(toggle.height, greaterThanOrEqualTo(48));
+      expect(toggle.width, greaterThan(48));
+      expect(tester.takeException(), isNull);
+      await close(tester);
+    });
+
+    testWidgets('dots take their own line under the phase on a tall 2×3 tile', (
+      tester,
+    ) async {
+      await showTile(tester, id: 'layout-2x3', size: const Size(320, 450));
+      final phase = find.text('Focus');
+      final dots = find.byKey(const ValueKey('pomodoro-dots'));
+      expect(dots, findsOneWidget);
+      expect(
+        tester.getTopLeft(dots).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(phase).dy),
+      );
+      expect(
+        tester.getSize(find.byKey(const ValueKey('pomodoro-reset'))),
+        const Size(48, 48),
+      );
+      expect(tester.takeException(), isNull);
+      await close(tester);
+    });
+
+    testWidgets('dots stay beside the phase on a square 2×2 tile', (
+      tester,
+    ) async {
+      await showTile(
+        tester,
+        id: 'layout-dots-square',
+        size: const Size(320, 300),
+      );
+      final phase = find.text('Focus');
+      final dots = find.byKey(const ValueKey('pomodoro-dots'));
+      expect(
+        tester.getTopLeft(dots).dy,
+        lessThan(tester.getBottomLeft(phase).dy),
+      );
       expect(tester.takeException(), isNull);
       await close(tester);
     });

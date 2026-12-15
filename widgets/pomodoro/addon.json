@@ -1,11 +1,11 @@
 {
   "name": "Pomodoro",
-  "description": "A Pomodoro timer: focus sessions with a short break after each and a long break after every round. Start, pause and skip it with a tap.",
+  "description": "A Pomodoro timer: focus sessions with a short break after each and a long break after every round, with a sound when a phase ends. Tap to start, pause or skip.",
   "author": "Simone",
   "authorUrl": "https://github.com/dms1e4",
   "category": "Time & day",
   "glyph": "🍅",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "kind": "dart",
   "entry": "pomodoro.dart",
   "types": [
