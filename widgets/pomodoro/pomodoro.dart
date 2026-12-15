@@ -1,11 +1,12 @@
-// Pomodoro: un timer da cucina per il pannello.
+// Pomodoro: a kitchen timer for the panel.
 //
-// Trenta minuti di lavoro? No: focus, pausa breve e pausa lunga, con le
-// durate che si scelgono dalle impostazioni. Il tempo resta giusto anche se
-// il tile sparisce dietro un video o lo schermo si spegne, perché la fine di
-// ogni fase è un'ora assoluta e i tick che saltano si recuperano al ritorno.
+// Not just thirty minutes of work: focus, a short break and a long break,
+// each as long as the settings say. The time stays right even if the tile
+// disappears behind a video or the screen goes off, because the end of
+// each phase is a fixed time of day, and missed ticks are caught up on the
+// way back.
 //
-// Nessuna rete, nessun file: solo il timer dentro il widget.
+// No network, no files: just the timer inside the widget.
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -15,13 +16,14 @@ import 'package:home_canvas/dashboard/dashboard_theme.dart';
 import 'package:home_canvas/dashboard/widget_registry.dart';
 import 'package:home_canvas/dashboard/widgets/fit_canvas.dart';
 import 'package:home_canvas/dashboard/widgets/tile_bits.dart';
+import 'package:home_canvas/l10n/l10n.dart';
 import 'package:home_canvas/widgets/pause_when_hidden.dart';
 import 'package:home_canvas/widgets/shown_timers.dart';
 
-/// Le tre fasi del Pomodoro.
+/// The Pomodoro's three phases.
 enum PomodoroPhase { focus, shortBreak, longBreak }
 
-/// Le durate che l'utente sceglie dalle impostazioni del widget.
+/// The lengths chosen in the widget's settings.
 class PomodoroSettings {
   const PomodoroSettings({
     required this.focus,
@@ -51,8 +53,8 @@ class PomodoroSettings {
       Object.hash(focus, shortBreak, longBreak, rounds, autoStart);
 }
 
-/// La logica del timer, senza widget e senza orologio proprio: ogni metodo
-/// riceve l'ora da usare, così i test possono far passare il tempo a piacere.
+/// The timer's logic, with no widget and no clock of its own: every method
+/// is given the time to use, so tests can move time on as they like.
 class PomodoroClock {
   PomodoroClock(PomodoroSettings settings) : _settings = settings {
     _remaining = total;
@@ -61,7 +63,7 @@ class PomodoroClock {
   PomodoroSettings _settings;
   PomodoroPhase _phase = PomodoroPhase.focus;
 
-  /// Sessioni di focus completate nel giro corrente: 0…[rounds].
+  /// Focus sessions finished in the current round: 0…[rounds].
   int _completed = 0;
 
   Duration _remaining = Duration.zero;
@@ -74,17 +76,17 @@ class PomodoroClock {
   int get rounds => _settings.rounds;
   bool get running => _running;
 
-  /// Quanto manca alla fine della fase; mai sotto zero.
+  /// Time left in the phase; never below zero.
   Duration get remaining => _remaining;
 
-  /// Quanto dura la fase intera con le impostazioni attuali.
+  /// How long the whole phase lasts with the current settings.
   Duration get total => switch (_phase) {
     PomodoroPhase.focus => _settings.focus,
     PomodoroPhase.shortBreak => _settings.shortBreak,
     PomodoroPhase.longBreak => _settings.longBreak,
   };
 
-  /// Da 1 (appena partita) a 0 (finita): quanta fase resta.
+  /// From 1 (just started) to 0 (finished): how much of the phase is left.
   double get progress {
     final whole = total.inMilliseconds;
     if (whole <= 0) return 0;
@@ -94,7 +96,7 @@ class PomodoroClock {
   /// Zero-based index of the focus session under way, or just finished.
   int get sessionIndex => _completed.clamp(0, math.max(0, rounds - 1));
 
-  /// Avvia (o riprende) la fase corrente.
+  /// Starts (or resumes) the current phase.
   void start(DateTime now) {
     if (_running) return;
     if (_remaining <= Duration.zero) _remaining = total;
@@ -102,7 +104,7 @@ class PomodoroClock {
     _deadline = now.add(_remaining);
   }
 
-  /// Ferma il timer tenendo il tempo che manca.
+  /// Stops the timer, keeping the time left.
   void pause(DateTime now) {
     if (!_running) return;
     tick(now);
@@ -115,22 +117,23 @@ class PomodoroClock {
 
   void toggle(DateTime now) => _running ? pause(now) : start(now);
 
-  /// Riporta la fase corrente all'inizio, in pausa. Il giro resta com'è.
+  /// Puts the current phase back to its start, paused. The round stays as it
+  /// is.
   void reset() {
     _running = false;
     _deadline = null;
     _remaining = total;
   }
 
-  /// Passa alla fase successiva. Una sessione di focus saltata non conta
-  /// come completata; se il timer stava correndo, il nuovo parte subito.
+  /// Moves on to the next phase. A skipped focus session doesn't count as
+  /// finished; if the timer was running, the next phase starts straight away.
   void skip(DateTime now) {
     final runNext = _running;
     _advance(at: now, countFocus: false, runNext: runNext);
   }
 
-  /// Fa scorrere il timer fino a [now], chiudendo anche più fasi se nel
-  /// frattempo sono scadute (schermo spento, video a tutto schermo).
+  /// Runs the timer on to [now], finishing more than one phase if several
+  /// ran out in the meantime (the screen off, a full-screen video).
   void tick(DateTime now) {
     if (!_running || _deadline == null) return;
     var guard = 0;
@@ -145,7 +148,8 @@ class PomodoroClock {
     }
   }
 
-  /// Applica nuove durate: la fase corrente riparte da capo, in pausa.
+  /// Takes new lengths: the current phase starts again from the beginning,
+  /// paused.
   void updateSettings(PomodoroSettings settings) {
     _settings = settings;
     _completed = _completed.clamp(0, math.max(1, settings.rounds));
@@ -184,8 +188,8 @@ class PomodoroClock {
   }
 }
 
-/// "25:00", "04:59": i secondi si arrotondano per eccesso, così il display
-/// mostra "25:00" appena avviato e "00:01" nell'ultimo secondo.
+/// "25:00", "04:59": seconds round up, so the display shows "25:00" just
+/// after starting and "00:01" in the last second.
 String formatPomodoroClock(Duration left) {
   final millis = left.inMilliseconds;
   final seconds = millis <= 0 ? 0 : (millis / 1000).ceil();
@@ -194,23 +198,23 @@ String formatPomodoroClock(Duration left) {
   return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
 }
 
-/// Il timer Pomodoro a schermo: anello del tempo, fase, pallini del giro e
-/// i tre comandi (ricomincia, avvia/pausa, salta).
+/// The Pomodoro timer on screen: the ring of time, the phase, the round's
+/// dots and the three controls (reset, start or pause, skip).
 class PomodoroWidget extends StatefulWidget {
   const PomodoroWidget({super.key, required this.w, this.now});
 
   final DashboardWidgetContext w;
 
-  /// L'orologio da usare; nei test è finto, sul pannello è quello di sistema.
+  /// The clock to use: a fake one in tests, the system's on the panel.
   final DateTime Function()? now;
 
   @override
   State<PomodoroWidget> createState() => _PomodoroWidgetState();
 }
 
-/// I timer in memoria, per id del widget: il pannello smonta i tile delle
-/// pagine che non si vedono (e le fa girare da sole), ma un Pomodoro deve
-/// continuare a scorrere e ritrovarsi dov'era quando la pagina torna.
+/// Timers kept in memory by widget id: the panel takes down the tiles of
+/// pages that aren't on screen (and turns the pages by itself), but a
+/// Pomodoro must keep running and be where it was when its page comes back.
 class _PomodoroMemory {
   static final Map<String, PomodoroClock> clocks = {};
 }
@@ -233,7 +237,7 @@ class _PomodoroWidgetState extends State<PomodoroWidget>
         remembered.updateSettings(settings);
       }
       _clock = remembered;
-      // Recupera il tempo passato mentre il tile non c'era.
+      // Catch up on the time that passed while the tile was gone.
       _clock.tick(_now());
     } else {
       _clock = PomodoroClock(settings);
@@ -323,17 +327,19 @@ class _PomodoroWidgetState extends State<PomodoroWidget>
     final clock = _clock;
     final focus = clock.phase == PomodoroPhase.focus;
     final colour = focus ? t.accent : StatusColours.of(t).good;
-    final label = tileCased(
-      t,
-      switch (clock.phase) {
-        PomodoroPhase.focus => 'Focus',
-        PomodoroPhase.shortBreak => 'Pausa breve',
-        PomodoroPhase.longBreak => 'Pausa lunga',
-      },
-    );
+    final label = tileCased(t, switch (clock.phase) {
+      PomodoroPhase.focus => tr('widget.pomodoro.focus', 'Focus'),
+      PomodoroPhase.shortBreak => tr(
+        'widget.pomodoro.shortBreak',
+        'Short break',
+      ),
+      PomodoroPhase.longBreak => tr('widget.pomodoro.longBreak', 'Long break'),
+    });
     final status = clock.running
-        ? 'In corso'
-        : (clock.remaining == clock.total ? 'Pronto' : 'In pausa');
+        ? tr('widget.pomodoro.running', 'Running')
+        : (clock.remaining == clock.total
+              ? tr('widget.pomodoro.ready', 'Ready')
+              : tr('widget.pomodoro.paused', 'Paused'));
 
     final ring = _PomodoroRing(
       progress: clock.progress,
@@ -460,7 +466,8 @@ PomodoroSettings _readSettings(DashboardWidgetContext w) {
   );
 }
 
-/// L'anello del tempo che scende, con al centro i minuti e lo stato.
+/// The ring of time running down, with the minutes and the state in the
+/// middle.
 class _PomodoroRing extends StatelessWidget {
   const _PomodoroRing({
     required this.progress,
@@ -581,8 +588,8 @@ class _RingPainter extends CustomPainter {
       old.progress != progress || old.colour != colour || old.track != track;
 }
 
-/// Un pallino per sessione del giro: pieni quelle fatte, un cerchio quella
-/// in corso, spenti quelli che mancano.
+/// A dot for each session of the round: filled for those done, a ring for
+/// the one under way, faint for those to come.
 class _RoundDots extends StatelessWidget {
   const _RoundDots({
     required this.completed,
@@ -600,7 +607,11 @@ class _RoundDots extends StatelessWidget {
   Widget build(BuildContext context) {
     const dot = 7.0;
     return Semantics(
-      label: 'Sessione $completed di $rounds',
+      label: tr(
+        'widget.pomodoro.sessionsDone',
+        'Sessions done: {done} of {rounds}',
+        {'done': completed, 'rounds': rounds},
+      ),
       child: FittedBox(
         fit: BoxFit.scaleDown,
         alignment: Alignment.centerLeft,
@@ -633,7 +644,7 @@ class _RoundDots extends StatelessWidget {
   }
 }
 
-/// I tre comandi del timer, in unità del canvas (altezza 21).
+/// The timer's three controls, in canvas units (21 high).
 class _Controls extends StatelessWidget {
   const _Controls({
     required this.running,
@@ -660,14 +671,16 @@ class _Controls extends StatelessWidget {
         _RoundIconButton(
           key: const ValueKey('pomodoro-reset'),
           icon: Icons.replay_rounded,
-          label: 'Ricomincia',
+          label: tr('widget.pomodoro.reset', 'Reset'),
           colour: theme.textSecondary,
           onTap: onReset,
         ),
         const SizedBox(width: 5),
         Semantics(
           button: true,
-          label: running ? 'Metti in pausa' : 'Avvia',
+          label: running
+              ? tr('widget.pomodoro.pause', 'Pause')
+              : tr('widget.pomodoro.start', 'Start'),
           child: GestureDetector(
             key: const ValueKey('pomodoro-toggle'),
             behavior: HitTestBehavior.opaque,
@@ -677,8 +690,9 @@ class _Controls extends StatelessWidget {
               height: 21,
               decoration: BoxDecoration(
                 color: colour,
-                borderRadius:
-                    radius >= 50 ? BorderRadius.circular(10.5) : BorderRadius.zero,
+                borderRadius: radius >= 50
+                    ? BorderRadius.circular(10.5)
+                    : BorderRadius.zero,
               ),
               alignment: Alignment.center,
               child: Icon(
@@ -693,7 +707,7 @@ class _Controls extends StatelessWidget {
         _RoundIconButton(
           key: const ValueKey('pomodoro-skip'),
           icon: Icons.skip_next_rounded,
-          label: 'Salta alla fase successiva',
+          label: tr('widget.pomodoro.skip', 'Skip to the next phase'),
           colour: theme.textSecondary,
           onTap: onSkip,
         ),
@@ -739,8 +753,8 @@ final pomodoroWidgetType = DashboardWidgetType(
   category: WidgetCategory.timeAndDay,
   name: 'Pomodoro',
   description:
-      'Timer Pomodoro: sessioni di lavoro con pause brevi e una pausa lunga '
-      'ogni giro. Tocca per avviare, mettere in pausa o saltare.',
+      'A Pomodoro timer: focus sessions with a short break after each and a '
+      'long break after every round. Tap to start, pause or skip.',
   glyph: '🍅',
   defaultWidth: 3,
   defaultHeight: 2,
@@ -753,41 +767,43 @@ final pomodoroWidgetType = DashboardWidgetType(
       label: 'Focus (minutes)',
       kind: OptionKind.number,
       defaultValue: 25,
-      help: 'Quanto dura una sessione di lavoro.',
+      help: 'How long a focus session lasts.',
     ),
     WidgetOption(
       key: 'shortBreakMinutes',
       label: 'Short break (minutes)',
       kind: OptionKind.number,
       defaultValue: 5,
-      help: 'La pausa dopo ogni sessione.',
+      help: 'The break after each session.',
     ),
     WidgetOption(
       key: 'longBreakMinutes',
       label: 'Long break (minutes)',
       kind: OptionKind.number,
       defaultValue: 15,
-      help: 'La pausa dopo l’ultima sessione del giro.',
+      help: 'The break after the last session of a round.',
     ),
     WidgetOption(
       key: 'rounds',
       label: 'Sessions before a long break',
       kind: OptionKind.number,
       defaultValue: 4,
-      help: 'Quante sessioni di focus prima della pausa lunga.',
+      help: 'How many focus sessions come before the long break.',
     ),
     WidgetOption(
       key: 'autoStart',
       label: 'Start the next phase automatically',
       kind: OptionKind.boolean,
       defaultValue: true,
-      help: 'Se spento, a fine fase il timer si ferma e aspetta il tocco.',
+      help:
+          'When off, the timer stops at the end of each phase and waits '
+          'for a tap.',
     ),
   ],
   preview: const [
     PreviewLine('Focus', scale: 0.12, accent: true, centre: true),
     PreviewLine('25:00', scale: 0.36, centre: true),
-    PreviewLine('Pronto · 1 di 4', scale: 0.09, muted: true, centre: true),
+    PreviewLine('Ready · 1 of 4', scale: 0.09, muted: true, centre: true),
   ],
   build: (context, w) => PomodoroWidget(w: w),
 );

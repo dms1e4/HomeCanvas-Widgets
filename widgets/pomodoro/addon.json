@@ -1,6 +1,6 @@
 {
   "name": "Pomodoro",
-  "description": "Timer Pomodoro: sessioni di lavoro con pause brevi e una pausa lunga ogni giro. Si avvia, si mette in pausa e si salta con un tocco.",
+  "description": "A Pomodoro timer: focus sessions with a short break after each and a long break after every round. Start, pause and skip it with a tap.",
   "author": "Simone",
   "authorUrl": "https://github.com/dms1e4",
   "category": "Time & day",

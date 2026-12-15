@@ -79,7 +79,11 @@ void main() {
       for (var i = 0; i < 3; i++) {
         now = now.add(const Duration(minutes: 25));
         c.tick(now);
-        expect(c.phase, PomodoroPhase.shortBreak, reason: 'after focus ${i + 1}');
+        expect(
+          c.phase,
+          PomodoroPhase.shortBreak,
+          reason: 'after focus ${i + 1}',
+        );
         expect(c.completed, i + 1);
         now = now.add(const Duration(minutes: 5));
         c.tick(now);
@@ -244,7 +248,10 @@ void main() {
 
     test('format shows mm:ss, rounding the last part-second up', () {
       expect(formatPomodoroClock(const Duration(minutes: 25)), '25:00');
-      expect(formatPomodoroClock(const Duration(minutes: 1, seconds: 1)), '01:01');
+      expect(
+        formatPomodoroClock(const Duration(minutes: 1, seconds: 1)),
+        '01:01',
+      );
       expect(formatPomodoroClock(const Duration(seconds: 9)), '00:09');
       expect(formatPomodoroClock(const Duration(milliseconds: 1)), '00:01');
       expect(formatPomodoroClock(const Duration(milliseconds: 1500)), '00:02');
@@ -307,7 +314,7 @@ void main() {
       await showTile(tester);
       expect(find.text('25:00'), findsOneWidget);
       expect(find.text('Focus'), findsOneWidget);
-      expect(find.text('Pronto'), findsOneWidget);
+      expect(find.text('Ready'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await close(tester);
     });
@@ -328,9 +335,9 @@ void main() {
       expect(find.text('50:00'), findsOneWidget);
 
       await tapKey(tester, 'pomodoro-skip');
-      expect(find.text('Pausa breve'), findsOneWidget);
+      expect(find.text('Short break'), findsOneWidget);
       expect(find.text('10:00'), findsOneWidget);
-      expect(find.text('Pronto'), findsOneWidget);
+      expect(find.text('Ready'), findsOneWidget);
 
       await tapKey(tester, 'pomodoro-skip');
       expect(find.text('Focus'), findsOneWidget);
@@ -343,14 +350,14 @@ void main() {
       var now = DateTime(2026, 1, 1, 9);
       await showTile(tester, now: () => now);
       await tapKey(tester, 'pomodoro-toggle');
-      expect(find.text('In corso'), findsOneWidget);
+      expect(find.text('Running'), findsOneWidget);
 
       now = now.add(const Duration(seconds: 61));
       await tester.pump(const Duration(milliseconds: 250));
       expect(find.text('23:59'), findsOneWidget);
 
       await tapKey(tester, 'pomodoro-toggle');
-      expect(find.text('In pausa'), findsOneWidget);
+      expect(find.text('Paused'), findsOneWidget);
       expect(find.text('23:59'), findsOneWidget);
 
       now = now.add(const Duration(minutes: 5));
@@ -361,7 +368,7 @@ void main() {
       now = now.add(const Duration(seconds: 2));
       await tester.pump(const Duration(milliseconds: 250));
       expect(find.text('23:57'), findsOneWidget);
-      expect(find.text('In corso'), findsOneWidget);
+      expect(find.text('Running'), findsOneWidget);
       await close(tester);
     });
 
@@ -377,7 +384,7 @@ void main() {
 
       await tapKey(tester, 'pomodoro-reset');
       expect(find.text('25:00'), findsOneWidget);
-      expect(find.text('Pronto'), findsOneWidget);
+      expect(find.text('Ready'), findsOneWidget);
 
       // No ticker left behind: time passing changes nothing.
       now = now.add(const Duration(minutes: 2));
@@ -394,23 +401,21 @@ void main() {
       await tapKey(tester, 'pomodoro-toggle');
       now = now.add(const Duration(minutes: 25));
       await tester.pump(const Duration(milliseconds: 250));
-      expect(find.text('Pausa breve'), findsOneWidget);
+      expect(find.text('Short break'), findsOneWidget);
       expect(find.text('05:00'), findsOneWidget);
-      expect(find.text('In corso'), findsOneWidget);
+      expect(find.text('Running'), findsOneWidget);
       await close(tester);
     });
 
-    testWidgets('with autoStart off the break waits for a tap', (
-      tester,
-    ) async {
+    testWidgets('with autoStart off the break waits for a tap', (tester) async {
       var now = DateTime(2026, 1, 1, 9);
       await showTile(tester, options: {'autoStart': false}, now: () => now);
       await tapKey(tester, 'pomodoro-toggle');
       now = now.add(const Duration(minutes: 25));
       await tester.pump(const Duration(milliseconds: 250));
-      expect(find.text('Pausa breve'), findsOneWidget);
+      expect(find.text('Short break'), findsOneWidget);
       expect(find.text('05:00'), findsOneWidget);
-      expect(find.text('Pronto'), findsOneWidget);
+      expect(find.text('Ready'), findsOneWidget);
 
       now = now.add(const Duration(minutes: 3));
       await tester.pump(const Duration(seconds: 1));
@@ -418,7 +423,7 @@ void main() {
 
       // Tapping starts the break from its full length.
       await tapKey(tester, 'pomodoro-toggle');
-      expect(find.text('In corso'), findsOneWidget);
+      expect(find.text('Running'), findsOneWidget);
       await close(tester);
     });
 
@@ -440,7 +445,7 @@ void main() {
       );
       await tester.pump();
       expect(find.text('50:00'), findsOneWidget);
-      expect(find.text('Pronto'), findsOneWidget);
+      expect(find.text('Ready'), findsOneWidget);
       await close(tester);
     });
 
@@ -462,7 +467,7 @@ void main() {
       await tester.pump();
       expect(find.text('20:00'), findsOneWidget);
       expect(find.text('Focus'), findsOneWidget);
-      expect(find.text('In corso'), findsOneWidget);
+      expect(find.text('Running'), findsOneWidget);
 
       // And it is still ticking after coming back.
       now = now.add(const Duration(seconds: 1));
@@ -471,9 +476,7 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('reflows without overflowing in a narrow tile', (
-      tester,
-    ) async {
+    testWidgets('reflows without overflowing in a narrow tile', (tester) async {
       var now = DateTime(2026, 1, 1, 9);
       await showTile(tester, size: const Size(150, 150), now: () => now);
       expect(find.text('25:00'), findsOneWidget);
