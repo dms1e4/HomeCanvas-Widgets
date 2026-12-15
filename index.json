@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "repo": "vwillcox/HomeCanvas-Widgets",
- "commit": "8df2ce1e57cf0cd2135eaa8aa87b1326ea37010e",
- "generated": "2026-12-15T16:20:26Z",
+ "commit": "84fb27ca85d8f3642abeb24cbf5bb8f51df3b8ae",
+ "generated": "2026-12-15T17:12:33Z",
  "addons": [
   {
    "id": "air_quality",
@@ -1941,7 +1941,7 @@
    "authorUrl": "https://github.com/vwillcox",
    "category": "UniFi",
    "glyph": "🛜",
-   "version": "1.0.0",
+   "version": "1.0.1",
    "kind": "dart",
    "entry": "unifi_widgets.dart",
    "types": [
@@ -1958,8 +1958,8 @@
    "files": [
     {
      "path": "unifi_widgets.dart",
-     "sha256": "f73008649fa4f65ee7e667f2f3e00f7fae5d8680996ccd7143567c41e831cc69",
-     "size": 47217
+     "sha256": "aa9ae2faec868e2c7c32b90687cd999a0bff75c96763962d42f93d1996e18348",
+     "size": 47299
     }
    ]
   },
