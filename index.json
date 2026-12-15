@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "repo": "vwillcox/HomeCanvas-Widgets",
- "commit": "84fb27ca85d8f3642abeb24cbf5bb8f51df3b8ae",
- "generated": "2026-12-15T17:12:33Z",
+ "commit": "1aea6d651cff1d2316bdd097935415ee051b85f2",
+ "generated": "2026-12-15T17:27:59Z",
  "addons": [
   {
    "id": "air_quality",
@@ -924,12 +924,12 @@
   {
    "id": "pomodoro",
    "name": "Pomodoro",
-   "description": "A Pomodoro timer: focus sessions with a short break after each and a long break after every round. Start, pause and skip it with a tap.",
+   "description": "A Pomodoro timer: focus sessions with a short break after each and a long break after every round, with a sound when a phase ends. Tap to start, pause or skip.",
    "author": "Simone",
    "authorUrl": "https://github.com/dms1e4",
    "category": "Time & day",
    "glyph": "🍅",
-   "version": "1.0.0",
+   "version": "1.1.0",
    "kind": "dart",
    "entry": "pomodoro.dart",
    "types": [
@@ -941,8 +941,8 @@
    "files": [
     {
      "path": "pomodoro.dart",
-     "sha256": "55056da9e4a0c1f8381b798b92a11c5194f4b0e71c7b35154d1f7b7b28cee9d8",
-     "size": 23506
+     "sha256": "13d6be1d23d2b54b034c2fd01f22702c4d7fa2b51713f34c58eb66c28893f853",
+     "size": 30226
     }
    ]
   },
