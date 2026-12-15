@@ -11,12 +11,16 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import 'package:home_canvas/dashboard/dashboard_theme.dart';
 import 'package:home_canvas/dashboard/widget_registry.dart';
 import 'package:home_canvas/dashboard/widgets/fit_canvas.dart';
 import 'package:home_canvas/dashboard/widgets/tile_bits.dart';
 import 'package:home_canvas/l10n/l10n.dart';
+import 'package:home_canvas/services/config_service.dart';
+import 'package:home_canvas/services/dashboard_service.dart';
+import 'package:home_canvas/services/timer_sounds.dart';
 import 'package:home_canvas/widgets/pause_when_hidden.dart';
 import 'package:home_canvas/widgets/shown_timers.dart';
 
@@ -69,12 +73,18 @@ class PomodoroClock {
   Duration _remaining = Duration.zero;
   DateTime? _deadline;
   bool _running = false;
+  int _finished = 0;
 
   PomodoroSettings get settings => _settings;
   PomodoroPhase get phase => _phase;
   int get completed => _completed;
   int get rounds => _settings.rounds;
   bool get running => _running;
+
+  /// How many phases have run out of time on their own. A skipped phase
+  /// doesn't count; compare before and after a tick to know whether a phase
+  /// just ended.
+  int get finished => _finished;
 
   /// Time left in the phase; never below zero.
   Duration get remaining => _remaining;
@@ -140,6 +150,7 @@ class PomodoroClock {
     while (!now.isBefore(_deadline!) && guard++ < 10000) {
       final finishedAt = _deadline!;
       _advance(at: finishedAt, countFocus: true, runNext: _settings.autoStart);
+      _finished++;
       if (!_running) break;
     }
     if (_running) {
@@ -201,12 +212,26 @@ String formatPomodoroClock(Duration left) {
 /// The Pomodoro timer on screen: the ring of time, the phase, the round's
 /// dots and the three controls (reset, start or pause, skip).
 class PomodoroWidget extends StatefulWidget {
-  const PomodoroWidget({super.key, required this.w, this.now});
+  const PomodoroWidget({
+    super.key,
+    required this.w,
+    this.now,
+    this.playSound,
+    this.stopSound,
+  });
 
   final DashboardWidgetContext w;
 
   /// The clock to use: a fake one in tests, the system's on the panel.
   final DateTime Function()? now;
+
+  /// Plays the sound of a finished phase; the panel's TimerSounds by default,
+  /// a fake in tests.
+  final Future<void> Function(String sound)? playSound;
+
+  /// Stops a sound that is playing; the panel's TimerSounds by default, a
+  /// fake in tests.
+  final Future<void> Function()? stopSound;
 
   @override
   State<PomodoroWidget> createState() => _PomodoroWidgetState();
@@ -223,8 +248,12 @@ class _PomodoroWidgetState extends State<PomodoroWidget>
     with PauseWhenHidden, ShownTimers {
   late PomodoroClock _clock;
   Timer? _ticker;
+  bool _ringing = false;
+  int _playRun = 0;
 
   DateTime _now() => (widget.now ?? DateTime.now)();
+
+  String _soundOption() => widget.w.option<String>('sound', 'chime');
 
   @override
   void initState() {
@@ -238,7 +267,7 @@ class _PomodoroWidgetState extends State<PomodoroWidget>
       }
       _clock = remembered;
       // Catch up on the time that passed while the tile was gone.
-      _clock.tick(_now());
+      if (_tickClock()) _playEndSound();
     } else {
       _clock = PomodoroClock(settings);
       _PomodoroMemory.clocks[id] = _clock;
@@ -250,19 +279,24 @@ class _PomodoroWidgetState extends State<PomodoroWidget>
   void didUpdateWidget(covariant PomodoroWidget old) {
     super.didUpdateWidget(old);
     final id = widget.w.config.id;
+    final settings = _readSettings(widget.w);
     if (id != old.w.config.id) {
-      // The tile was handed another widget's configuration.
+      // The tile was handed another widget's configuration: pick up that
+      // widget's clock, catch up on the time it ran on its own, and tick it
+      // again if it is still running.
       _stopTicker();
       _clock = _PomodoroMemory.clocks.putIfAbsent(
         id,
-        () => PomodoroClock(_readSettings(widget.w)),
+        () => PomodoroClock(settings),
       );
+      if (_clock.settings != settings) _clock.updateSettings(settings);
+      if (_tickClock()) _playEndSound();
+      if (_clock.running) _startTicker();
       return;
     }
-    final next = _readSettings(widget.w);
-    if (next != _clock.settings) {
+    if (settings != _clock.settings) {
       _stopTicker();
-      _clock.updateSettings(next);
+      _clock.updateSettings(settings);
     }
   }
 
@@ -273,9 +307,77 @@ class _PomodoroWidgetState extends State<PomodoroWidget>
     super.dispose();
   }
 
+  /// Moves the clock on to now; true when a phase ran out on its own.
+  bool _tickClock() {
+    final before = _clock.finished;
+    _clock.tick(_now());
+    return _clock.finished > before;
+  }
+
+  void _playEndSound() {
+    final sound = _soundOption();
+    if (sound == TimerSounds.none) return;
+    unawaited(_ringOnce(sound));
+  }
+
+  Future<void> _ringOnce(String sound) async {
+    final run = ++_playRun;
+    _ringing = true;
+    try {
+      await _playSound(sound);
+    } catch (_) {
+      // A sound that cannot play must never get in the timer's way.
+    } finally {
+      if (run == _playRun) _ringing = false;
+    }
+  }
+
+  Future<void> _playSound(String sound) async {
+    final play = widget.playSound;
+    if (play != null) {
+      await play(sound);
+      return;
+    }
+    if (!mounted) return;
+    try {
+      final inbox = context.read<ConfigService>().config.shareInbox;
+      if (inbox.dndMuted) return;
+      final sounds = context.read<DashboardService>().timerSounds;
+      if (sounds == null) return;
+      await sounds.play(sound, volume: inbox.timerOut);
+    } on ProviderNotFoundException {
+      // No services around (the editor's preview, a bare test): no sound.
+    }
+  }
+
+  /// Stops the phase-end sound on any touch, without touching the timer.
+  void _silence() {
+    if (!_ringing) return;
+    _ringing = false;
+    _playRun++;
+    final stop = widget.stopSound;
+    if (stop != null) {
+      try {
+        _ignore(stop());
+      } catch (_) {}
+      return;
+    }
+    if (!mounted) return;
+    try {
+      final sounds = context.read<DashboardService>().timerSounds;
+      if (sounds != null) _ignore(sounds.stop());
+    } on ProviderNotFoundException {
+      // Nothing to stop.
+    }
+  }
+
+  void _ignore(Future<void> future) {
+    unawaited(future.then((_) {}, onError: (_) {}));
+  }
+
   void _startTicker() {
     _ticker?.cancel();
-    _ticker = everyWhileShown(const Duration(milliseconds: 250), _onTick);
+    _ticker = everyWhileShown(const Duration(seconds: 1), _onTick);
   }
 
   void _stopTicker() {
@@ -286,24 +388,31 @@ class _PomodoroWidgetState extends State<PomodoroWidget>
   void _onTick() {
     if (!mounted) return;
     final wasRunning = _clock.running;
-    _clock.tick(_now());
+    final ended = _tickClock();
+    if (ended) _playEndSound();
     if (wasRunning && !_clock.running) _stopTicker();
     setState(() {});
   }
 
   void _toggle() {
+    _silence();
+    var ended = false;
     setState(() {
       if (_clock.running) {
+        final before = _clock.finished;
         _clock.pause(_now());
+        ended = _clock.finished > before;
         _stopTicker();
       } else {
         _clock.start(_now());
         _startTicker();
       }
     });
+    if (ended) _playEndSound();
   }
 
   void _reset() {
+    _silence();
     setState(() {
       _clock.reset();
       _stopTicker();
@@ -311,6 +420,7 @@ class _PomodoroWidgetState extends State<PomodoroWidget>
   }
 
   void _skip() {
+    _silence();
     setState(() {
       _clock.skip(_now());
       if (_clock.running) {
@@ -362,11 +472,14 @@ class _PomodoroWidgetState extends State<PomodoroWidget>
       ),
     );
 
-    final dots = _RoundDots(
-      completed: clock.completed,
-      rounds: clock.rounds,
-      colour: colour,
-      idle: t.textSecondary,
+    final dots = KeyedSubtree(
+      key: const ValueKey('pomodoro-dots'),
+      child: _RoundDots(
+        completed: clock.completed,
+        rounds: clock.rounds,
+        colour: colour,
+        idle: t.textSecondary,
+      ),
     );
 
     final controls = _Controls(
@@ -378,14 +491,67 @@ class _PomodoroWidgetState extends State<PomodoroWidget>
       theme: t,
     );
 
-    return FitCanvas(
-      designHeight: 100,
-      maxScale: 3,
-      builder: (context, size) {
+    // On a tile taller than it is wide (2×3) the dots take a line of their
+    // own under the phase; on the square tiles they sit beside it.
+    Widget narrowFace({required bool tall}) {
+      final wheel = Expanded(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: AspectRatio(aspectRatio: 1, child: ring),
+          ),
+        ),
+      );
+      if (tall) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: phaseLabel,
+            ),
+            const SizedBox(height: 4),
+            Align(alignment: Alignment.centerLeft, child: dots),
+            wheel,
+          ],
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: phaseLabel,
+                ),
+              ),
+              const SizedBox(width: 4),
+              dots,
+            ],
+          ),
+          wheel,
+        ],
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, c) {
+        if (!c.hasBoundedWidth ||
+            !c.hasBoundedHeight ||
+            c.maxWidth <= 0 ||
+            c.maxHeight <= 0) {
+          return const SizedBox.shrink();
+        }
+        final size = c.biggest;
         final wide = size.width >= size.height * 1.2;
+        Widget body;
         if (wide) {
           final side = math.min(size.height * 0.94, size.width * 0.5);
-          return Row(
+          body = Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SizedBox(
@@ -399,13 +565,26 @@ class _PomodoroWidgetState extends State<PomodoroWidget>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    FittedBox(fit: BoxFit.scaleDown, child: phaseLabel),
-                    const SizedBox(height: 3),
-                    dots,
-                    const Spacer(),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
+                    Expanded(
+                      child: FitCanvas(
+                        designHeight: 100,
+                        maxScale: 3,
+                        builder: (context, design) => Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: phaseLabel,
+                            ),
+                            const SizedBox(height: 3),
+                            dots,
+                          ],
+                        ),
+                      ),
+                    ),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 280),
                       child: controls,
                     ),
                   ],
@@ -413,34 +592,27 @@ class _PomodoroWidgetState extends State<PomodoroWidget>
               ),
             ],
           );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: phaseLabel,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                dots,
-              ],
-            ),
-            Expanded(
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 3),
-                  child: AspectRatio(aspectRatio: 1, child: ring),
+        } else {
+          final tall = size.height > size.width * 1.1;
+          body = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: FitCanvas(
+                  designHeight: 100,
+                  maxScale: 3,
+                  builder: (context, design) => narrowFace(tall: tall),
                 ),
               ),
-            ),
-            const SizedBox(height: 2),
-            FittedBox(fit: BoxFit.scaleDown, child: controls),
-          ],
+              const SizedBox(height: 2),
+              controls,
+            ],
+          );
+        }
+        return Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (_) => _silence(),
+          child: body,
         );
       },
     );
@@ -644,7 +816,9 @@ class _RoundDots extends StatelessWidget {
   }
 }
 
-/// The timer's three controls, in canvas units (21 high).
+/// The timer's three controls in real pixels, outside the scaled canvas:
+/// reset and skip are 48×48 touch targets, start or pause fills the room
+/// between them.
 class _Controls extends StatelessWidget {
   const _Controls({
     required this.running,
@@ -665,69 +839,87 @@ class _Controls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = tileCorner(theme, 999);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _RoundIconButton(
-          key: const ValueKey('pomodoro-reset'),
-          icon: Icons.replay_rounded,
-          label: tr('widget.pomodoro.reset', 'Reset'),
-          colour: theme.textSecondary,
-          onTap: onReset,
-        ),
-        const SizedBox(width: 5),
-        Semantics(
-          button: true,
-          label: running
-              ? tr('widget.pomodoro.pause', 'Pause')
-              : tr('widget.pomodoro.start', 'Start'),
-          child: GestureDetector(
-            key: const ValueKey('pomodoro-toggle'),
-            behavior: HitTestBehavior.opaque,
-            onTap: onToggle,
-            child: Container(
-              width: 38,
-              height: 21,
-              decoration: BoxDecoration(
-                color: colour,
-                borderRadius: radius >= 50
-                    ? BorderRadius.circular(10.5)
-                    : BorderRadius.zero,
+    final shape = radius >= 50 ? BorderRadius.circular(24) : BorderRadius.zero;
+    return LayoutBuilder(
+      builder: (context, c) {
+        final gap = c.maxWidth < 170 ? 2.0 : 6.0;
+        return SizedBox(
+          height: 48,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _SquareButton(
+                key: const ValueKey('pomodoro-reset'),
+                icon: Icons.replay_rounded,
+                label: tr('widget.pomodoro.reset', 'Reset'),
+                colour: theme.textSecondary,
+                background: theme.textSecondary.withValues(alpha: 0.10),
+                shape: shape,
+                onTap: onReset,
               ),
-              alignment: Alignment.center,
-              child: Icon(
-                running ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                size: 15,
-                color: inkOn(colour),
+              SizedBox(width: gap),
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  label: running
+                      ? tr('widget.pomodoro.pause', 'Pause')
+                      : tr('widget.pomodoro.start', 'Start'),
+                  child: GestureDetector(
+                    key: const ValueKey('pomodoro-toggle'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onToggle,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: colour,
+                        borderRadius: shape,
+                      ),
+                      child: Center(
+                        child: Icon(
+                          running
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          size: 26,
+                          color: inkOn(colour),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
-            ),
+              SizedBox(width: gap),
+              _SquareButton(
+                key: const ValueKey('pomodoro-skip'),
+                icon: Icons.skip_next_rounded,
+                label: tr('widget.pomodoro.skip', 'Skip to the next phase'),
+                colour: theme.textSecondary,
+                background: theme.textSecondary.withValues(alpha: 0.10),
+                shape: shape,
+                onTap: onSkip,
+              ),
+            ],
           ),
-        ),
-        const SizedBox(width: 5),
-        _RoundIconButton(
-          key: const ValueKey('pomodoro-skip'),
-          icon: Icons.skip_next_rounded,
-          label: tr('widget.pomodoro.skip', 'Skip to the next phase'),
-          colour: theme.textSecondary,
-          onTap: onSkip,
-        ),
-      ],
+        );
+      },
     );
   }
 }
 
-class _RoundIconButton extends StatelessWidget {
-  const _RoundIconButton({
+class _SquareButton extends StatelessWidget {
+  const _SquareButton({
     super.key,
     required this.icon,
     required this.label,
     required this.colour,
+    required this.background,
+    required this.shape,
     required this.onTap,
   });
 
   final IconData icon;
   final String label;
   final Color colour;
+  final Color background;
+  final BorderRadius shape;
   final VoidCallback onTap;
 
   @override
@@ -739,9 +931,12 @@ class _RoundIconButton extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: SizedBox(
-          width: 21,
-          height: 21,
-          child: Icon(icon, size: 13, color: colour),
+          width: 48,
+          height: 48,
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: background, borderRadius: shape),
+            child: Center(child: Icon(icon, size: 24, color: colour)),
+          ),
         ),
       ),
     );
@@ -754,7 +949,8 @@ final pomodoroWidgetType = DashboardWidgetType(
   name: 'Pomodoro',
   description:
       'A Pomodoro timer: focus sessions with a short break after each and a '
-      'long break after every round. Tap to start, pause or skip.',
+      'long break after every round, with a sound when a phase ends. Tap to '
+      'start, pause or skip.',
   glyph: '🍅',
   defaultWidth: 3,
   defaultHeight: 2,
@@ -798,6 +994,17 @@ final pomodoroWidgetType = DashboardWidgetType(
       help:
           'When off, the timer stops at the end of each phase and waits '
           'for a tap.',
+    ),
+    WidgetOption(
+      key: 'sound',
+      label: 'Sound when a phase ends',
+      kind: OptionKind.choice,
+      defaultValue: 'chime',
+      choices: TimerSounds.defaultChoices,
+      choicesFrom: 'timerSounds',
+      help:
+          'Plays once when a phase runs out by itself. Any tap on the tile '
+          'silences it.',
     ),
   ],
   preview: const [
