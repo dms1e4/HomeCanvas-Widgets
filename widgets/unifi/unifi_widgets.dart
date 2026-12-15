@@ -144,9 +144,9 @@ class UnifiHealthWidget extends StatelessWidget {
         : (!wanUp
               ? tr('widget.unifi.wanDown', 'WAN down')
               : tr(
-                  'widget.unifi.deviceSOffline',
-                  '{offline} device(s) offline',
-                  {'offline': offline.length},
+                  'widget.unifi.devicesOffline',
+                  '{n, plural, one{# device offline} other{# devices offline}}',
+                  {'n': offline.length},
                 ));
     final statusColour = good ? const Color(0xFF4ADE80) : Colors.orangeAccent;
 
@@ -188,9 +188,10 @@ class UnifiHealthWidget extends StatelessWidget {
           builder: (context, c) => _Fit(
             Text(
               tr(
-                'widget.unifi.firmwareUpdateSAvailable',
-                '{updates} firmware update(s) available',
-                {'updates': updates.length},
+                'widget.unifi.firmwareUpdatesAvailable',
+                '{n, plural, one{# firmware update available} '
+                'other{# firmware updates available}}',
+                {'n': updates.length},
               ),
               style: TextStyle(
                 color: t.textSecondary,
