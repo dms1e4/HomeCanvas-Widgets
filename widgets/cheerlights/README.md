@@ -2,8 +2,13 @@
 
 [CheerLights](https://cheerlights.com) is one colour, shown by lights all over
 the world, which anyone can change. This tile shows it as it is now, live,
-with since when and the colours before it. Touch it to send out a new one, or
-say **"hey canvas, make CheerLights purple"**.
+with since when and the colours before it. Send out a new one with a touch,
+or say **"hey canvas, make CheerLights purple"**.
+
+- **On a big tile** (3×3, 4×3, 6×2 and up, with an account to send from) the
+  eleven colours are on the tile itself, each big enough for a finger: touch
+  one and it is sent. On a smaller tile, touch the tile and they open in a
+  window.
 
 - **Reading needs nothing.** The colour comes from the CheerLights broker
   (`mqtt.cheerlights.com`), which sends each change within a second or two,
