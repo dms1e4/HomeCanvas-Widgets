@@ -78,7 +78,7 @@ class CheerVoice {
     if (left != null) {
       return tr(
         'widget.cheerlights.wait',
-        'CheerLights takes one colour every 30 seconds. Try again in {seconds} s.',
+        'CheerLights takes one colour every 30 seconds. Try again in {seconds} s.',
         {'seconds': '${(left.inMilliseconds / 1000).ceil()}'},
       );
     }

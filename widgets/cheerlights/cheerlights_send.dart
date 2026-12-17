@@ -57,7 +57,11 @@ Map<String, dynamic> cheerPostRecord(String text, DateTime at) {
 /// Signs in once and keeps the session, renewing it with its refresh token,
 /// since Bluesky allows only so many sign-ins a day; a password turned away
 /// is not tried again for ten minutes unless it is changed.
-class CheerSender {
+///
+/// Tells its listeners when a colour sets off and when it has gone, so that
+/// whatever offers the colours waits out the half minute with it — after a
+/// colour sent by voice too.
+class CheerSender extends ChangeNotifier {
   CheerSender({Dio? dio, DateTime Function()? clock})
     : _dio =
           dio ??
@@ -106,6 +110,7 @@ class CheerSender {
     // Held from here, so a second tap while this one is on its way is
     // turned away rather than posting twice.
     _sent[account.key] = _clock();
+    notifyListeners();
     final record = cheerPostRecord(cheerPostText(colours), _clock());
     try {
       var session = _sessions[account.key] ?? await _signIn(account);
@@ -125,6 +130,8 @@ class CheerSender {
       _sent.remove(account.key);
       debugPrint('CheerLights: could not post: $e');
       return CheerSent.failed;
+    } finally {
+      notifyListeners();
     }
   }
 

@@ -439,7 +439,7 @@ void main() {
       v.hear('cheerlights red');
       await pumpEventQueue();
       now = now.add(const Duration(seconds: 12));
-      expect(v.hear('cheerlights green'), contains('18 s'));
+      expect(v.hear('cheerlights green'), contains('18\u00a0s'));
       expect(bluesky.posts, hasLength(1));
     });
 
@@ -506,36 +506,40 @@ void main() {
       sender = CheerSender(dio: Dio()..httpClientAdapter = bluesky);
     });
 
-    Widget tile(Map<String, dynamic> options, {bool shown = true}) =>
-        MaterialApp(
-          home: Scaffold(
-            body: TickerMode(
-              enabled: shown,
-              child: Center(
-                child: SizedBox(
-                  width: 468,
-                  height: 288,
-                  child: CheerTile(
-                    w: DashboardWidgetContext(
-                      config: DashboardWidgetConfig(
-                        id: 'w',
-                        type: 'cheerlights',
-                        x: 0,
-                        y: 0,
-                        width: 3,
-                        height: 2,
-                        options: options,
-                      ),
-                      theme: kBuiltInThemes.first,
-                    ),
-                    feed: feed,
-                    sender: sender,
+    // A 3×2 tile's room inside its padding, unless said.
+    Widget tile(
+      Map<String, dynamic> options, {
+      bool shown = true,
+      Size size = const Size(436, 256),
+    }) => MaterialApp(
+      home: Scaffold(
+        body: TickerMode(
+          enabled: shown,
+          child: Center(
+            child: SizedBox(
+              width: size.width,
+              height: size.height,
+              child: CheerTile(
+                w: DashboardWidgetContext(
+                  config: DashboardWidgetConfig(
+                    id: 'w',
+                    type: 'cheerlights',
+                    x: 0,
+                    y: 0,
+                    width: 3,
+                    height: 2,
+                    options: options,
                   ),
+                  theme: kBuiltInThemes.first,
                 ),
+                feed: feed,
+                sender: sender,
               ),
             ),
           ),
-        );
+        ),
+      ),
+    );
 
     testWidgets('shows the colour, and since when', (tester) async {
       await tester.pumpWidget(tile({}));
@@ -600,6 +604,104 @@ void main() {
 
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 31));
+    });
+
+    const account = {'handle': 'me.bsky.social', 'appPassword': 'app-pass'};
+    // 4×3 on the panel, inside its padding.
+    const big = Size(595, 404);
+
+    test('the colours go on the tile only where each fits a finger', () {
+      // Inside the padding: 3×2, 4×2, 2×3 and 2×2 are too small for them.
+      for (final small in const [
+        Size(436, 256),
+        Size(595, 256),
+        Size(276, 404),
+        Size(276, 256),
+      ]) {
+        expect(CheerTile.gridFor(small), isNull, reason: '$small');
+      }
+      // 3×3, 4×3 and 6×2 have room.
+      for (final roomy in const [Size(436, 404), big, Size(913, 256)]) {
+        final grid = CheerTile.gridFor(roomy);
+        expect(grid, isNotNull, reason: '$roomy');
+        expect(grid!.disc, greaterThanOrEqualTo(52));
+        expect(grid.cell * grid.columns, lessThanOrEqualTo(roomy.width));
+      }
+    });
+
+    testWidgets('on a big tile, a colour touched is sent at once', (
+      tester,
+    ) async {
+      await tester.pumpWidget(tile(account, size: big));
+      await tester.pump();
+      expect(find.text('Old lace'), findsOneWidget, reason: 'on the tile');
+      expect(find.textContaining('@me.bsky.social'), findsOneWidget);
+      for (final name in ['Purple', 'Orange', 'Pink']) {
+        final swatch = find.ancestor(
+          of: find.text(name),
+          matching: find.byType(InkWell),
+        );
+        final disc = tester.getRect(
+          find.descendant(of: swatch, matching: find.byType(Container)).first,
+        );
+        expect(disc.width, greaterThanOrEqualTo(52), reason: name);
+      }
+
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Orange'));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        bluesky.posts.single['record'],
+        containsPair('text', '#cheerlights orange'),
+      );
+      expect(find.textContaining('Sent orange'), findsOneWidget);
+
+      await tester.tap(find.text('Pink'));
+      await tester.pump();
+      expect(bluesky.posts, hasLength(1), reason: 'within the half minute');
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 31));
+    });
+
+    testWidgets('a big tile with no account to send from opens the window', (
+      tester,
+    ) async {
+      await tester.pumpWidget(tile({}, size: big));
+      await tester.pump();
+      expect(find.text('Orange'), findsNothing);
+      await tester.tap(find.text('Purple'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(
+        find.textContaining('give this tile your Bluesky'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a colour sent by voice makes a big tile wait too', (
+      tester,
+    ) async {
+      await tester.pumpWidget(tile(account, size: big));
+      await tester.pump();
+      final voice = CheerVoice(
+        account: () => cheerAccountOf(account),
+        sender: sender,
+        feed: feed,
+      );
+      await tester.runAsync(() async {
+        voice.hear('make cheerlights blue');
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+      expect(find.textContaining('Try again in'), findsOneWidget);
+      await tester.tap(find.text('Orange'));
+      await tester.pump();
+      expect(bluesky.posts, hasLength(1));
+      await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 31));
     });
 

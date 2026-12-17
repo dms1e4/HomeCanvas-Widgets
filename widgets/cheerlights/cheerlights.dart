@@ -23,9 +23,10 @@ final cheerlightsWidgetType = DashboardWidgetType(
   name: 'CheerLights',
   description:
       'The colour lights all over the world are showing right now, live, and '
-      'the ones before it. Touch it to send out a new colour, or say "hey '
-      'canvas, make CheerLights purple". A colour is sent as a post on '
-      'Bluesky, from the account you give it.',
+      'the ones before it. Send out a new one with a touch (on a big tile '
+      'the colours are right there) or say "hey canvas, make CheerLights '
+      'purple". A colour is sent as a post on Bluesky, from the account you '
+      'give it.',
   glyph: '💡',
   defaultWidth: 3,
   defaultHeight: 2,
