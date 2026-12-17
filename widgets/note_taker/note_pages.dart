@@ -243,7 +243,7 @@ tick(); setInterval(tick, 2000);
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 ${refresh ? '<meta http-equiv="refresh" content="5">' : ''}
-<title>${_e(title)}</title>
+<title>${_e(tr('web.common.tabTitle', 'HomeCanvas: {page}', {'page': title}))}</title>
 <style>
 :root { color-scheme: light dark; --muted: #666; --accent: #2f6fde; }
 @media (prefers-color-scheme: dark) { :root { --muted: #aaa; --accent: #7aa7ff; } }
