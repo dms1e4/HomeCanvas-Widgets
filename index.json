@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "repo": "vwillcox/HomeCanvas-Widgets",
- "commit": "cc87364c4f2e0db72b4240d6028356951962c932",
- "generated": "2026-12-17T12:54:31Z",
+ "commit": "710e61bc10177a11725ff3ba9c834c5d2d383c75",
+ "generated": "2026-12-17T13:19:35Z",
  "addons": [
   {
    "id": "air_quality",
@@ -158,12 +158,12 @@
   {
    "id": "cheerlights",
    "name": "CheerLights",
-   "description": "The colour lights all over the world are showing right now, live, and the ones before it. Touch it to send out a new colour, or say \"hey canvas, make CheerLights purple\". Reading needs nothing; sending is a post on Bluesky, from an account you give it with an app password.",
+   "description": "The colour lights all over the world are showing right now, live, and the ones before it. Send out a new one with a touch (on a big tile the colours are right there) or say \"hey canvas, make CheerLights purple\". Reading needs nothing; sending is a post on Bluesky, from an account you give it with an app password.",
    "author": "Vincent Willcox",
    "authorUrl": "https://github.com/vwillcox",
    "category": "Around the house",
    "glyph": "💡",
-   "version": "1.0.0",
+   "version": "1.1.0",
    "kind": "dart",
    "entry": "cheerlights.dart",
    "types": [
@@ -178,8 +178,8 @@
    "files": [
     {
      "path": "cheerlights.dart",
-     "sha256": "f4b1dad528f08888432736d0ff46b46035eeb10b5a7c9c15d95b24440a1b7d10",
-     "size": 3002
+     "sha256": "e2ba861e1d96c1d42862f854823b59a467f7fb62809bf1273bf20f1ccb4a41ba",
+     "size": 3052
     },
     {
      "path": "cheerlights_colours.dart",
@@ -193,18 +193,18 @@
     },
     {
      "path": "cheerlights_send.dart",
-     "sha256": "71979d0dc8f34bbf38de8e42c1e2f2fb82b0588c31efcb93ff2eacdee41e03f0",
-     "size": 6830
+     "sha256": "78886c1415c327073221f7dde36b2e67820ed305093e20d25f09d410e12e046f",
+     "size": 7106
     },
     {
      "path": "cheerlights_tile.dart",
-     "sha256": "9f5f6cb9779484dc65c98b061e355ec3ffcbcf2884ac3b47a7e94594b4994c7a",
-     "size": 18467
+     "sha256": "0ce6bc8557c3ba061e166a4560a8aaf1107c55b23af749301cf2a298ac2279b0",
+     "size": 24024
     },
     {
      "path": "cheerlights_voice.dart",
-     "sha256": "e4f9c15bcf069ea4da3cdbb33aecc37ce77fcc839ab103a3aa83986d8b43f007",
-     "size": 3063
+     "sha256": "e6f8124012480aa7d2e53dfc0f46f7e60d33f9c6dcc0f765f925df6cf360d38b",
+     "size": 3064
     },
     {
      "path": "cheerlights_words.dart",
