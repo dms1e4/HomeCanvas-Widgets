@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "repo": "vwillcox/HomeCanvas-Widgets",
- "commit": "710e61bc10177a11725ff3ba9c834c5d2d383c75",
- "generated": "2026-12-17T13:19:35Z",
+ "commit": "749b5485fc8ff505a5d541738976331b91a7494c",
+ "generated": "2026-12-17T20:29:12Z",
  "addons": [
   {
    "id": "air_quality",
@@ -725,7 +725,7 @@
    "authorUrl": "https://github.com/vwillcox",
    "category": "Around the house",
    "glyph": "🎙️",
-   "version": "1.0.0",
+   "version": "1.0.1",
    "kind": "dart",
    "entry": "note_taker.dart",
    "types": [
@@ -751,8 +751,8 @@
     },
     {
      "path": "note_pages.dart",
-     "sha256": "1580d0755ec861eba45dec3a146b1403071ad73e5811a9011ed647e330e32e8a",
-     "size": 11968
+     "sha256": "c3fbda885f23410a2bb2a153b047c6fc4f74ce035977b0adab5c5855fba7b192",
+     "size": 12027
     },
     {
      "path": "note_settings.dart",
