@@ -1,0 +1,19 @@
+{
+  "name": "PC stats",
+  "description": "CPU and GPU usage and temperatures of a Windows PC on your home network, shown on a HomeCanvas panel over an encrypted local connection.",
+  "author": "Simone",
+  "authorUrl": "https://github.com/dms1e4",
+  "category": "Home lab",
+  "glyph": "🖥️",
+  "version": "0.4.1",
+  "kind": "dart",
+  "entry": "dms1e4_pc_stats.dart",
+  "types": [
+    "dms1e4_pc_stats"
+  ],
+  "permissions": [
+    "network"
+  ],
+  "minApp": "2.1.1",
+  "screenshot": "screenshot.png"
+}
