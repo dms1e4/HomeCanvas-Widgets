@@ -1,21 +1,32 @@
-// Widget HomeCanvas "PC stats" (Fase 4, issue #21).
+// HomeCanvas widget "PC stats" (Phase 4, issue #21).
 //
-// Mostra utilizzo e temperatura di CPU e GPU di un PC Windows lette via HTTPS
-// dall'host locale. Usa il client HTTP di HomeCanvas (timeout 2/4 s, redirect
-// disabilitati), interroga solo quando il tile è visibile e conserva in
-// memoria l'ultimo dato valido per indirizzo (cache LRU, 16 destinazioni).
+// Shows CPU and GPU usage and temperatures of a Windows PC read over HTTPS
+// from the local host. Only HTTPS URLs with an explicit port and an RFC 1918
+// private IPv4 address (10/8, 172.16/12, 192.168/16) are accepted; loopback,
+// link-local, public and obfuscated addresses are rejected (#61).
+//
+// The tile owns one pinned HomeCanvas HTTP client (2/4 s timeouts, redirects
+// disabled) for its lifetime, reuses it for polling and manual connection
+// checks, recreates it only when the normalized address or fingerprint changes
+// and closes it in dispose. Polls only while the tile is visible and keeps the
+// last valid reading per address in memory (LRU cache, 16 destinations). The
+// TLS handshake trusts only the PC's leaf certificate, pinned by its SHA-256
+// fingerprint in the tile settings (#57).
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:flutter/material.dart';
 
 import 'package:home_canvas/dashboard/dashboard_theme.dart';
 import 'package:home_canvas/dashboard/widget_registry.dart';
 import 'package:home_canvas/dashboard/widgets/tile_bits.dart';
+import 'package:home_canvas/l10n/l10n.dart';
 import 'package:home_canvas/services/http_client.dart';
 import 'package:home_canvas/widgets/pause_when_hidden.dart';
 import 'package:home_canvas/widgets/shown_timers.dart';
@@ -26,78 +37,155 @@ const String pcStatsType = 'dms1e4_pc_stats';
 const Duration pcStatsConnectTimeout = Duration(seconds: 2);
 const Duration pcStatsReceiveTimeout = Duration(seconds: 4);
 
-/// Durata entro cui l'ultimo dato valido è considerato fresco.
+/// How long the last valid reading is considered fresh.
 const Duration pcStatsCacheFreshFor = Duration(seconds: 30);
 
-/// Numero massimo di destinazioni conservate in memoria dalla cache LRU.
+/// Maximum number of destinations kept in memory by the LRU cache.
 const int pcStatsCacheCapacity = 16;
 
-/// Limite del testo ingrandito dal sistema/HomeCanvas dentro il tile: oltre
-/// questa soglia il layout compatta i contenuti invece di ridurli o farli
-/// uscire dal riquadro. Il valore predefinito del pannello è 1,0.
+/// Limit of the text enlarged by the system/HomeCanvas inside the tile: past
+/// this threshold the layout compacts the content instead of shrinking it or
+/// letting it overflow the tile. The panel default is 1.0.
 const double pcStatsMaxTextScale = 1.6;
 
-const String pcStatsMissingAddressMessage =
-    "Apri le impostazioni del tile e inserisci l'indirizzo HTTPS del PC "
-    '(es. https://192.168.1.213:8765).';
-const String pcStatsInvalidAddressMessage =
-    'Indirizzo non valido: apri le impostazioni del tile e usa HTTPS con IP '
-    'privato e porta (es. https://192.168.1.213:8765).';
-const String pcStatsLoadingMessage = 'Lettura iniziale…';
-const String pcStatsTlsErrorMessage =
-    'Errore TLS/CA non attendibile: installa la CA del PC sul pannello con '
-    'tools/install-panel-ca.sh.';
-const String pcStatsUnauthorizedMessage =
-    'Token errato o mancante (401): inseriscilo nelle impostazioni del tile o '
-    'rigeneralo con --rotate-token.';
-const String pcStatsUnsupportedSchemaMessage =
-    'Schema non supportato: aggiorna host e widget all\'ultima versione.';
-const String pcStatsInvalidResponseMessage =
-    'Risposta non valida: verifica l\'indirizzo dell\'host e la sua versione.';
-const String pcStatsTimeoutMessage =
-    'Timeout: verifica che il PC sia acceso e collegato alla stessa rete.';
-const String pcStatsUnreachableMessage =
-    'Host non raggiungibile: controlla PC acceso, indirizzo e regola firewall.';
-const String pcStatsVerifyConnectionLabel = 'Verifica connessione';
-const String pcStatsVerifyingMessage = 'Verifica connessione…';
-const String pcStatsCpuTempUnavailableNote =
-    'cpu_temp_unavailable · temperatura CPU n/d (PawnIO/ACL non disponibile).';
-const String pcStatsCpuTempUnavailableTooltip =
-    'Temperatura CPU non disponibile (cpu_temp_unavailable): installa PawnIO '
-    'e verifica l\'ACL con install.ps1 -Verify.';
+String get pcStatsMissingAddressMessage => tr(
+  'widget.dms1e4_pc_stats.missingAddress',
+  'Open the tile\'s settings and enter the PC\'s HTTPS address '
+      '(e.g. https://192.168.1.213:8765).',
+);
+String get pcStatsInvalidAddressMessage => tr(
+  'widget.dms1e4_pc_stats.invalidAddress',
+  'Invalid address: open the tile\'s settings and use HTTPS with a private '
+      'IP address and port (e.g. https://192.168.1.213:8765).',
+);
+String get pcStatsMissingFingerprintMessage => tr(
+  'widget.dms1e4_pc_stats.missingFingerprint',
+  'Certificate fingerprint missing: copy the SHA-256 fingerprint shown by '
+      'install.ps1 or the PFMonitor wizard into the tile\'s settings. See '
+      'https://github.com/dms1e4/PFMonitor.',
+);
+String get pcStatsInvalidFingerprintMessage => tr(
+  'widget.dms1e4_pc_stats.invalidFingerprint',
+  'Invalid certificate fingerprint: enter the 64-character SHA-256 '
+      'fingerprint shown by install.ps1 or the PFMonitor wizard in the tile\'s '
+      'settings (colons and spaces are allowed). See '
+      'https://github.com/dms1e4/PFMonitor.',
+);
+String get pcStatsLoadingMessage =>
+    tr('widget.dms1e4_pc_stats.loading', 'First reading…');
+String get pcStatsTlsErrorMessage => tr(
+  'widget.dms1e4_pc_stats.tlsError',
+  'The PC\'s certificate doesn\'t match the fingerprint in this tile\'s '
+      'settings. Copy the SHA-256 fingerprint shown by install.ps1 or the '
+      'PFMonitor wizard at https://github.com/dms1e4/PFMonitor.',
+);
+String get pcStatsUnauthorizedMessage => tr(
+  'widget.dms1e4_pc_stats.unauthorized',
+  'Wrong or missing token (401): enter it in the tile\'s settings or generate '
+      'a new one with --rotate-token from the PFMonitor repository.',
+);
+String get pcStatsUnsupportedSchemaMessage => tr(
+  'widget.dms1e4_pc_stats.unsupportedSchema',
+  'Unsupported schema: update the host and widget from '
+      'https://github.com/dms1e4/PFMonitor to the latest version.',
+);
+String get pcStatsInvalidResponseMessage => tr(
+  'widget.dms1e4_pc_stats.invalidResponse',
+  'Invalid response: check the host address and version from '
+      'https://github.com/dms1e4/PFMonitor.',
+);
+String get pcStatsTimeoutMessage => tr(
+  'widget.dms1e4_pc_stats.timeout',
+  'Timed out: check that the PC is on and connected to the same network.',
+);
+String get pcStatsUnreachableMessage => tr(
+  'widget.dms1e4_pc_stats.unreachable',
+  'Host unreachable: check that the PC is on, the address and the firewall '
+      'rule for the PFMonitor host at https://github.com/dms1e4/PFMonitor.',
+);
+String get pcStatsVerifyConnectionLabel =>
+    tr('widget.dms1e4_pc_stats.checkConnection', 'Check connection');
+String get pcStatsVerifyingMessage =>
+    tr('widget.dms1e4_pc_stats.checkingConnection', 'Checking connection…');
+String get pcStatsCpuTempUnavailableNote => tr(
+  'widget.dms1e4_pc_stats.cpuTempUnavailableNote',
+  'cpu_temp_unavailable · CPU temperature n/a (PawnIO/ACL unavailable).',
+);
+String get pcStatsCpuTempUnavailableTooltip => tr(
+  'widget.dms1e4_pc_stats.cpuTempUnavailableTooltip',
+  'CPU temperature unavailable (cpu_temp_unavailable): install PawnIO '
+      'separately with consent and verify the ACL with install.ps1 -Verify. See '
+      'https://github.com/dms1e4/PFMonitor.',
+);
 
-String pcStatsHttpErrorMessage(int? status) =>
-    'Risposta inattesa (HTTP ${status ?? '?'}): controlla indirizzo e versione '
-    'dell\'host.';
+String pcStatsHttpErrorMessage(int? status) => tr(
+  'widget.dms1e4_pc_stats.httpError',
+  'Unexpected response (HTTP {status}): check the host address and version.',
+  {'status': status ?? '?'},
+);
 
-String pcStatsConnectionOkMessage(PcStatsHealth health) =>
-    'Connessione OK · host ${health.version}';
+String pcStatsConnectionOkMessage(PcStatsHealth health) => tr(
+  'widget.dms1e4_pc_stats.connectionOk',
+  'Connection OK · host {version}',
+  {'version': health.version},
+);
 
-/// Chiave del blocco metriche, per i test dell'attenuazione dei dati vecchi.
+/// Key of the metrics block, for tests of stale-data dimming.
 const Key pcStatsMetricsKey = Key('pc_stats_metrics');
 const Key pcStatsErrorKey = Key('pc_stats_error');
 const Key pcStatsNoticeKey = Key('pc_stats_notice');
 const Key pcStatsVerifyKey = Key('pc_stats_verify');
 const Key pcStatsVerifyResultKey = Key('pc_stats_verify_result');
 
-/// Errore di configurazione del widget (indirizzo mancante o non valido).
-class PcStatsConfigurationException implements Exception {
-  const PcStatsConfigurationException(this.message, {this.missing = false});
-  const PcStatsConfigurationException.missing([
-    this.message = pcStatsMissingAddressMessage,
-  ]) : missing = true;
-  const PcStatsConfigurationException.invalid([
-    this.message = pcStatsInvalidAddressMessage,
-  ]) : missing = false;
+/// Widget configuration problem (missing/invalid address or fingerprint).
+enum PcStatsConfigurationProblem {
+  addressMissing,
+  addressInvalid,
+  fingerprintMissing,
+  fingerprintInvalid,
+}
 
-  final String message;
-  final bool missing;
+String _pcStatsConfigurationMessage(PcStatsConfigurationProblem problem) {
+  switch (problem) {
+    case PcStatsConfigurationProblem.addressMissing:
+      return pcStatsMissingAddressMessage;
+    case PcStatsConfigurationProblem.addressInvalid:
+      return pcStatsInvalidAddressMessage;
+    case PcStatsConfigurationProblem.fingerprintMissing:
+      return pcStatsMissingFingerprintMessage;
+    case PcStatsConfigurationProblem.fingerprintInvalid:
+      return pcStatsInvalidFingerprintMessage;
+  }
+}
+
+/// Widget configuration error (missing or invalid address or fingerprint).
+class PcStatsConfigurationException implements Exception {
+  const PcStatsConfigurationException(this.problem);
+  const PcStatsConfigurationException.missing()
+    : problem = PcStatsConfigurationProblem.addressMissing;
+  const PcStatsConfigurationException.invalid()
+    : problem = PcStatsConfigurationProblem.addressInvalid;
+  const PcStatsConfigurationException.addressMissing()
+    : problem = PcStatsConfigurationProblem.addressMissing;
+  const PcStatsConfigurationException.addressInvalid()
+    : problem = PcStatsConfigurationProblem.addressInvalid;
+  const PcStatsConfigurationException.fingerprintMissing()
+    : problem = PcStatsConfigurationProblem.fingerprintMissing;
+  const PcStatsConfigurationException.fingerprintInvalid()
+    : problem = PcStatsConfigurationProblem.fingerprintInvalid;
+
+  final PcStatsConfigurationProblem problem;
+
+  String get message => _pcStatsConfigurationMessage(problem);
+  bool get missing =>
+      problem == PcStatsConfigurationProblem.addressMissing ||
+      problem == PcStatsConfigurationProblem.fingerprintMissing;
 
   @override
   String toString() => 'PcStatsConfigurationException: $message';
 }
 
-/// Risposta HTTP con stato diverso da 200.
+/// HTTP response with a status other than 200.
 class PcStatsHttpException implements Exception {
   const PcStatsHttpException(this.statusCode);
 
@@ -107,31 +195,32 @@ class PcStatsHttpException implements Exception {
   String toString() => 'PcStatsHttpException: HTTP $statusCode';
 }
 
-/// Errore TLS: certificato non attendibile, CA sconosciuta o SAN errato.
+/// TLS error: the PC's certificate does not match the pinned fingerprint or the
+/// handshake failed.
 class PcStatsTlsException implements Exception {
   const PcStatsTlsException();
 
   @override
-  String toString() => 'Errore TLS';
+  String toString() => 'TLS error';
 }
 
-/// Timeout di connessione o di risposta.
+/// Connection or response timeout.
 class PcStatsTimeoutException implements Exception {
   const PcStatsTimeoutException();
 
   @override
-  String toString() => 'Timeout';
+  String toString() => 'Timed out';
 }
 
-/// Host spento, rete assente o connessione rifiutata.
+/// PC off, no network or connection refused.
 class PcStatsUnreachableException implements Exception {
   const PcStatsUnreachableException();
 
   @override
-  String toString() => 'Host non raggiungibile';
+  String toString() => 'Host unreachable';
 }
 
-/// Ultimo dato valido conservato per una destinazione.
+/// Last valid reading kept for a destination.
 class PcStatsCacheEntry {
   const PcStatsCacheEntry({required this.snapshot, required this.fetchedAt});
 
@@ -146,11 +235,11 @@ class PcStatsCacheEntry {
   bool isFresh(DateTime now) => age(now) <= pcStatsCacheFreshFor;
 }
 
-/// Cache in memoria delle ultime risposte valide, con limite LRU.
+/// In-memory cache of the last valid responses, with an LRU limit.
 ///
-/// La chiave è la sola destinazione normalizzata (schema, IP privato e porta):
-/// il token non viene mai conservato né usato come chiave. Un errore non
-/// scrive in cache, così l'ultimo dato valido resta disponibile.
+/// The key is the normalized destination alone (scheme, private IP and port):
+/// the token is never stored or used as a key. An error does not write to the
+/// cache, so the last valid reading remains available.
 class PcStatsCache {
   PcStatsCache({
     this.capacity = pcStatsCacheCapacity,
@@ -170,7 +259,7 @@ class PcStatsCache {
   static String _key(Uri destination) =>
       destination.replace(path: '', query: null, fragment: null).toString();
 
-  /// Legge la voce e la rende la più recente (accesso LRU).
+  /// Reads the entry and makes it the most recent one (LRU access).
   PcStatsCacheEntry? read(Uri destination) {
     final key = _key(destination);
     final entry = _entries.remove(key);
@@ -179,10 +268,10 @@ class PcStatsCache {
     return entry;
   }
 
-  /// Guarda la voce senza alterare l'ordine LRU.
+  /// Looks up the entry without changing the LRU order.
   PcStatsCacheEntry? peek(Uri destination) => _entries[_key(destination)];
 
-  /// Salva l'ultimo dato valido, rendendolo la voce più recente.
+  /// Stores the last valid reading, making it the most recent entry.
   void write(Uri destination, PcStatsSnapshot snapshot, {DateTime? at}) {
     final key = _key(destination);
     _entries.remove(key);
@@ -198,13 +287,15 @@ class PcStatsCache {
   void clear() => _entries.clear();
 }
 
-/// Cache condivisa tra i tile del pannello.
+/// Cache shared between tiles on the panel.
 final PcStatsCache pcStatsCache = PcStatsCache();
 
-/// Esito classificato di un errore mostrato dal widget.
+/// Classified outcome of an error shown by the widget.
 enum PcStatsErrorKind {
   configurationMissing,
   configurationInvalid,
+  fingerprintMissing,
+  fingerprintInvalid,
   tls,
   unauthorized,
   http,
@@ -224,31 +315,36 @@ class PcStatsError {
   String toString() => 'PcStatsError(${kind.name}): $message';
 }
 
-/// Classifica un errore di fetch/parsing in uno stato distinto del widget.
+/// Classifies a fetch/parsing error into a distinct widget state.
 PcStatsError pcStatsErrorFor(Object error) {
   if (error is PcStatsConfigurationException) {
-    return PcStatsError(
-      error.missing
-          ? PcStatsErrorKind.configurationMissing
-          : PcStatsErrorKind.configurationInvalid,
-      error.message,
-    );
+    final kind = switch (error.problem) {
+      PcStatsConfigurationProblem.addressMissing =>
+        PcStatsErrorKind.configurationMissing,
+      PcStatsConfigurationProblem.addressInvalid =>
+        PcStatsErrorKind.configurationInvalid,
+      PcStatsConfigurationProblem.fingerprintMissing =>
+        PcStatsErrorKind.fingerprintMissing,
+      PcStatsConfigurationProblem.fingerprintInvalid =>
+        PcStatsErrorKind.fingerprintInvalid,
+    };
+    return PcStatsError(kind, error.message);
   }
   if (error is PcStatsTlsException) {
-    return const PcStatsError(PcStatsErrorKind.tls, pcStatsTlsErrorMessage);
+    return PcStatsError(PcStatsErrorKind.tls, pcStatsTlsErrorMessage);
   }
   if (error is PcStatsTimeoutException) {
-    return const PcStatsError(PcStatsErrorKind.timeout, pcStatsTimeoutMessage);
+    return PcStatsError(PcStatsErrorKind.timeout, pcStatsTimeoutMessage);
   }
   if (error is PcStatsUnreachableException) {
-    return const PcStatsError(
+    return PcStatsError(
       PcStatsErrorKind.unreachable,
       pcStatsUnreachableMessage,
     );
   }
   if (error is PcStatsHttpException) {
     if (error.statusCode == 401) {
-      return const PcStatsError(
+      return PcStatsError(
         PcStatsErrorKind.unauthorized,
         pcStatsUnauthorizedMessage,
       );
@@ -259,13 +355,13 @@ PcStatsError pcStatsErrorFor(Object error) {
     );
   }
   if (error is PcStatsUnsupportedSchemaException) {
-    return const PcStatsError(
+    return PcStatsError(
       PcStatsErrorKind.unsupportedSchema,
       pcStatsUnsupportedSchemaMessage,
     );
   }
   if (error is PcStatsFormatException) {
-    return const PcStatsError(
+    return PcStatsError(
       PcStatsErrorKind.invalidResponse,
       pcStatsInvalidResponseMessage,
     );
@@ -275,25 +371,19 @@ PcStatsError pcStatsErrorFor(Object error) {
     if (status != null) return pcStatsErrorFor(PcStatsHttpException(status));
     if (error.type == DioExceptionType.badCertificate ||
         _isTlsFailure(error.error)) {
-      return const PcStatsError(PcStatsErrorKind.tls, pcStatsTlsErrorMessage);
+      return PcStatsError(PcStatsErrorKind.tls, pcStatsTlsErrorMessage);
     }
     if (error.type == DioExceptionType.connectionTimeout ||
         error.type == DioExceptionType.receiveTimeout ||
         error.type == DioExceptionType.sendTimeout) {
-      return const PcStatsError(
-        PcStatsErrorKind.timeout,
-        pcStatsTimeoutMessage,
-      );
+      return PcStatsError(PcStatsErrorKind.timeout, pcStatsTimeoutMessage);
     }
-    return const PcStatsError(
+    return PcStatsError(
       PcStatsErrorKind.unreachable,
       pcStatsUnreachableMessage,
     );
   }
-  return const PcStatsError(
-    PcStatsErrorKind.unreachable,
-    pcStatsUnreachableMessage,
-  );
+  return PcStatsError(PcStatsErrorKind.unreachable, pcStatsUnreachableMessage);
 }
 
 bool _isPrivateIpv4(String host) {
@@ -312,18 +402,35 @@ bool _isPrivateIpv4(String host) {
   }
   final first = octets[0];
   final second = octets[1];
-  // RFC1918 più loopback (usato dai test locali e dal fake host).
+  // RFC 1918 private ranges only: 10.0.0.0/8, 172.16.0.0/12 and
+  // 192.168.0.0/16. Loopback (127.0.0.0/8), link-local (169.254.0.0/16),
+  // public addresses and IPv6/IPv4-mapped forms are rejected even outside
+  // tests (#61).
   return first == 10 ||
       (first == 172 && second >= 16 && second <= 31) ||
-      (first == 192 && second == 168) ||
-      first == 127;
+      (first == 192 && second == 168);
 }
 
-/// Valida e normalizza l'indirizzo HTTPS dell'host.
+/// Validates and normalizes the PC certificate SHA-256 fingerprint.
 ///
-/// Accetta solo HTTPS, IPv4 privato (RFC1918 o loopback), porta esplicita
-/// valida e nessuna credenziale, query, frammento o percorso. Ritorna `null`
-/// se manca o non è valido.
+/// Accepts upper or lower case and optional ':' or whitespace separators;
+/// returns 64 lowercase hexadecimal characters, or `null` if invalid.
+String? normalizePcStatsFingerprint(String raw) {
+  final compact = raw.replaceAll(RegExp(r'[\s:]'), '');
+  if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(compact)) return null;
+  return compact.toLowerCase();
+}
+
+/// Alias for [normalizePcStatsFingerprint] matching the address parser naming.
+String? parsePcStatsFingerprint(String raw) => normalizePcStatsFingerprint(raw);
+
+/// Validates and normalizes the host's HTTPS address.
+///
+/// Accepts only HTTPS, an RFC 1918 private IPv4 address (10.0.0.0/8,
+/// 172.16.0.0/12 or 192.168.0.0/16), an explicit valid port and no
+/// credentials, query, fragment or path. Loopback (127.0.0.0/8), link-local,
+/// public, hostname, IPv6/IPv4-mapped and obfuscated forms are rejected.
+/// Returns `null` if it is missing or invalid.
 Uri? parsePcStatsAddress(String raw) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return null;
@@ -354,15 +461,31 @@ Uri? parsePcStatsAddress(String raw) {
   return uri.replace(path: '', query: null, fragment: null);
 }
 
-/// Client HTTP del widget: usa il client di HomeCanvas con i timeout del
-/// contratto e i redirect disabilitati.
-Dio pcStatsHttpClient() => httpClient(
-  connect: pcStatsConnectTimeout,
-  receive: pcStatsReceiveTimeout,
-  followRedirects: false,
-);
+/// Widget HTTPS client: uses the HomeCanvas client timeouts/redirects and pins
+/// the PC's leaf certificate SHA-256 fingerprint during the TLS handshake.
+///
+/// The callback runs in the handshake, before any HTTP request (and bearer
+/// token) is sent, and accepts only the configured host and port with a leaf
+/// certificate whose DER SHA-256 matches [pin]. Only the pinned leaf
+/// certificate is accepted; there is no fallback.
+Dio pcStatsHttpClient(Uri base, String pin) {
+  final dio = httpClient(
+    connect: pcStatsConnectTimeout,
+    receive: pcStatsReceiveTimeout,
+    followRedirects: false,
+  );
+  dio.httpClientAdapter = IOHttpClientAdapter(
+    createHttpClient: () =>
+        HttpClient(context: SecurityContext(withTrustedRoots: false))
+          ..badCertificateCallback = (cert, host, port) =>
+              host == base.host &&
+              port == base.port &&
+              sha256.convert(cert.der).toString() == pin,
+  );
+  return dio;
+}
 
-/// Client con adapter personalizzato, per i test del livello HTTP.
+/// Client with a custom adapter, for HTTP-level tests.
 @visibleForTesting
 Dio pcStatsDioWithAdapter(HttpClientAdapter adapter) =>
     Dio(BaseOptions(followRedirects: false))..httpClientAdapter = adapter;
@@ -396,29 +519,64 @@ bool _isTlsFailure(Object? error) {
   return false;
 }
 
-/// Legge un endpoint fisso (`/v1/stats` o `/v1/health`) dall'host
-/// configurato, con gli stessi timeout, redirect disabilitati e Bearer
-/// opzionale. Non include mai il token nei messaggi di errore.
+/// Validated connection target extracted from the tile options.
+class _PcStatsTarget {
+  const _PcStatsTarget({
+    required this.base,
+    required this.pin,
+    required this.token,
+  });
+
+  final Uri base;
+  final String pin;
+  final String token;
+
+  String get clientKey => '${base.toString()}\n$pin';
+}
+
+_PcStatsTarget _resolvePcStatsTarget(DashboardWidgetContext w) {
+  final rawAddress = w.option<String>('address', '').trim();
+  if (rawAddress.isEmpty) {
+    throw const PcStatsConfigurationException.addressMissing();
+  }
+  final base = parsePcStatsAddress(rawAddress);
+  if (base == null) {
+    throw const PcStatsConfigurationException.addressInvalid();
+  }
+  final rawFingerprint = _optionFingerprint(w);
+  if (rawFingerprint.isEmpty) {
+    throw const PcStatsConfigurationException.fingerprintMissing();
+  }
+  final pin = normalizePcStatsFingerprint(rawFingerprint);
+  if (pin == null) {
+    throw const PcStatsConfigurationException.fingerprintInvalid();
+  }
+  return _PcStatsTarget(
+    base: base,
+    pin: pin,
+    token: w.option<String>('token', '').trim(),
+  );
+}
+
+/// Reads a fixed endpoint (`/v1/stats` or `/v1/health`) from the configured
+/// host with the same timeouts, redirects disabled and optional Bearer token.
+/// Validates the address and fingerprint before using [dio] or creating a
+/// temporary client when none is supplied. The tile always passes its owned
+/// client; a one-off caller without [dio] gets a temporary client closed after
+/// the request. Never includes the token in error messages.
 Future<String> _fetchPcStatsBody(
   DashboardWidgetContext w,
   String path, {
   Dio? dio,
 }) async {
-  final rawAddress = w.option<String>('address', '').trim();
-  if (rawAddress.isEmpty) {
-    throw const PcStatsConfigurationException.missing();
-  }
-  final base = parsePcStatsAddress(rawAddress);
-  if (base == null) {
-    throw const PcStatsConfigurationException.invalid();
-  }
-  final token = w.option<String>('token', '').trim();
-  final client = dio ?? pcStatsHttpClient();
+  final target = _resolvePcStatsTarget(w);
+  final token = target.token;
+  final client = dio ?? pcStatsHttpClient(target.base, target.pin);
   try {
     final Response<dynamic> response;
     try {
       response = await client.get<dynamic>(
-        base.replace(path: path).toString(),
+        target.base.replace(path: path).toString(),
         options: Options(
           responseType: ResponseType.plain,
           followRedirects: false,
@@ -439,7 +597,10 @@ Future<String> _fetchPcStatsBody(
   }
 }
 
-/// Legge `GET /v1/stats` dall'host configurato e analizza la risposta.
+/// Reads `GET /v1/stats` from the configured host and parses the response.
+///
+/// The widget tile passes its owned [dio] so polling never creates a client
+/// per request (#61).
 Future<PcStatsSnapshot> fetchPcStats(
   DashboardWidgetContext w, {
   Dio? dio,
@@ -448,8 +609,10 @@ Future<PcStatsSnapshot> fetchPcStats(
   return PcStatsSnapshot.parse(body);
 }
 
-/// Legge `GET /v1/health` dall'host configurato: verifica esplicita di
-/// raggiungibilità, TLS e autenticazione senza campionare i sensori.
+/// Reads `GET /v1/health` from the configured host: explicit check of
+/// reachability, TLS and authentication without sampling sensors.
+///
+/// The widget tile reuses the same owned [dio] as polling (#61).
 Future<PcStatsHealth> fetchPcStatsHealth(
   DashboardWidgetContext w, {
   Dio? dio,
@@ -458,20 +621,40 @@ Future<PcStatsHealth> fetchPcStatsHealth(
   return PcStatsHealth.parse(body);
 }
 
-/// Formatta l'età del dato in italiano, senza presentarlo come aggiornato
-/// quando è vecchio.
+/// Formats the age of the reading, without presenting stale data as updated.
 String formatPcStatsAge(Duration age) {
   final safe = age.isNegative ? Duration.zero : age;
-  if (safe.inSeconds < 1) return 'ora';
-  if (safe.inSeconds < 60) return '${safe.inSeconds} s fa';
-  if (safe.inMinutes < 60) return '${safe.inMinutes} min fa';
-  if (safe.inHours < 24) return '${safe.inHours} h fa';
-  return '${safe.inDays} g fa';
+  if (safe.inSeconds < 1) {
+    return tr('widget.dms1e4_pc_stats.ageNow', 'now');
+  }
+  if (safe.inSeconds < 60) {
+    return tr('widget.dms1e4_pc_stats.ageSeconds', '{n} s ago', {
+      'n': safe.inSeconds,
+    });
+  }
+  if (safe.inMinutes < 60) {
+    return tr('widget.dms1e4_pc_stats.ageMinutes', '{n} min ago', {
+      'n': safe.inMinutes,
+    });
+  }
+  if (safe.inHours < 24) {
+    return tr('widget.dms1e4_pc_stats.ageHours', '{n} h ago', {
+      'n': safe.inHours,
+    });
+  }
+  return tr('widget.dms1e4_pc_stats.ageDays', '{n} d ago', {'n': safe.inDays});
 }
 
-String pcStatsAgeLabel(Duration age, {required bool stale}) => stale
-    ? 'Ultimo dato: ${formatPcStatsAge(age)}'
-    : 'Aggiornato ${formatPcStatsAge(age)}';
+String pcStatsAgeLabel(Duration age, {required bool stale}) {
+  final formatted = formatPcStatsAge(age);
+  return stale
+      ? tr('widget.dms1e4_pc_stats.lastData', 'Last data: {age}', {
+          'age': formatted,
+        })
+      : tr('widget.dms1e4_pc_stats.updated', 'Updated {age}', {
+          'age': formatted,
+        });
+}
 
 enum PcStatsLevel { normal, warn, critical }
 
@@ -482,7 +665,7 @@ PcStatsLevel pcStatsUsageLevel(double? usage) {
   return PcStatsLevel.normal;
 }
 
-/// Soglie distinte per temperatura core e hotspot: non sono intercambiabili.
+/// Distinct thresholds for core and hotspot temperatures: not interchangeable.
 PcStatsLevel pcStatsTempLevel(double? temp, {String? tempKind}) {
   if (temp == null) return PcStatsLevel.normal;
   final hotspot = tempKind == 'hotspot';
@@ -520,30 +703,46 @@ String _optionAddress(DashboardWidgetContext w) =>
 String _optionToken(DashboardWidgetContext w) =>
     w.option<String>('token', '').trim();
 
-/// Tile del widget: polling solo da visibile, cache LRU e stati distinti.
+String _optionFingerprint(DashboardWidgetContext w) =>
+    w.option<String>('fingerprint', '').trim();
+
+/// Widget tile: polls only when visible, with LRU cache and distinct states.
+String? _pcStatsClientKeyForContext(DashboardWidgetContext w) {
+  final base = parsePcStatsAddress(_optionAddress(w));
+  final pin = normalizePcStatsFingerprint(_optionFingerprint(w));
+  if (base == null || pin == null) return null;
+  return '${base.toString()}\n$pin';
+}
+
 class PcStatsTile extends StatefulWidget {
   const PcStatsTile({
     super.key,
     required this.w,
     this.fetcher,
     this.healthFetcher,
+    this.clientFactory,
     this.cache,
     this.clock,
   });
 
   final DashboardWidgetContext w;
 
-  /// Sorgente dei dati sostituibile nei test (default: [fetchPcStats]).
+  /// Data source replaceable in tests (default: [fetchPcStats]).
   final Future<PcStatsSnapshot> Function(DashboardWidgetContext w)? fetcher;
 
-  /// Verifica di connessione sostituibile nei test (default:
-  /// [fetchPcStatsHealth]); parte solo quando l'utente tocca il controllo.
+  /// Connection check replaceable in tests (default: [fetchPcStatsHealth]);
+  /// starts only when the user taps the control.
   final Future<PcStatsHealth> Function(DashboardWidgetContext w)? healthFetcher;
 
-  /// Cache sostituibile nei test (default: [pcStatsCache]).
+  /// Pinned HTTP client factory replaceable in tests (default:
+  /// [pcStatsHttpClient]). The tile owns at most one client per validated
+  /// address/fingerprint pair and closes it in [dispose] (#61).
+  final Dio Function(Uri base, String pin)? clientFactory;
+
+  /// Cache replaceable in tests (default: [pcStatsCache]).
   final PcStatsCache? cache;
 
-  /// Orologio sostituibile nei test per l'età e la scadenza dei dati.
+  /// Clock replaceable in tests for data age and freshness.
   final DateTime Function()? clock;
 
   @override
@@ -562,15 +761,42 @@ class _PcStatsTileState extends State<PcStatsTile>
   PcStatsError? _healthError;
   bool _checkingHealth = false;
   int _healthRequestId = 0;
+  Dio? _client;
+  String? _clientKey;
 
   PcStatsCache get _cache => widget.cache ?? pcStatsCache;
   DateTime _now() => (widget.clock ?? DateTime.now)();
+
+  /// Returns the pinned client owned by this tile for the current validated
+  /// address and fingerprint, creating it at most once per configuration.
+  Dio _ownedClientFor(DashboardWidgetContext w) {
+    final target = _resolvePcStatsTarget(w);
+    final existing = _client;
+    if (existing != null && _clientKey == target.clientKey) {
+      return existing;
+    }
+    _closeClient();
+    final client = (widget.clientFactory ?? pcStatsHttpClient)(
+      target.base,
+      target.pin,
+    );
+    _client = client;
+    _clientKey = target.clientKey;
+    return client;
+  }
+
+  void _closeClient() {
+    final client = _client;
+    _client = null;
+    _clientKey = null;
+    if (client != null) client.close(force: true);
+  }
 
   @override
   void initState() {
     super.initState();
     _loadCacheForCurrentAddress();
-    // Nessuna richiesta in build: il primo fetch parte dopo il primo frame.
+    // No requests in build: the first fetch starts after the first frame.
     WidgetsBinding.instance.addPostFrameCallback((_) => _refresh());
     _startTimer();
   }
@@ -585,6 +811,14 @@ class _PcStatsTileState extends State<PcStatsTile>
     final destinationChanged =
         oldUri?.toString() != newUri?.toString() || oldMissing != newMissing;
     final tokenChanged = _optionToken(oldWidget.w) != _optionToken(widget.w);
+    final fingerprintChanged =
+        _optionFingerprint(oldWidget.w) != _optionFingerprint(widget.w);
+    final clientChanged =
+        _pcStatsClientKeyForContext(oldWidget.w) !=
+            _pcStatsClientKeyForContext(widget.w) ||
+        !identical(oldWidget.clientFactory, widget.clientFactory);
+
+    if (clientChanged) _closeClient();
 
     if (destinationChanged) {
       _requestId++;
@@ -592,7 +826,7 @@ class _PcStatsTileState extends State<PcStatsTile>
       _resetHealthCheck();
       _loadCacheForCurrentAddress();
       _scheduleRefresh();
-    } else if (tokenChanged) {
+    } else if (tokenChanged || fingerprintChanged) {
       _requestId++;
       _inFlight = false;
       _resetHealthCheck();
@@ -624,8 +858,8 @@ class _PcStatsTileState extends State<PcStatsTile>
     _error = null;
   }
 
-  /// Annulla una verifica di connessione in corso o il suo esito: il
-  /// controllo manuale è indipendente dal polling e non tocca la cache.
+  /// Cancels a running connection check or its result: the manual check is
+  /// independent of polling and does not touch the cache.
   void _resetHealthCheck() {
     _healthRequestId++;
     _checkingHealth = false;
@@ -637,15 +871,21 @@ class _PcStatsTileState extends State<PcStatsTile>
     if (!mounted || !shown || _checkingHealth) return;
     final rawAddress = _optionAddress(widget.w);
     if (parsePcStatsAddress(rawAddress) == null) return;
+    final rawFingerprint = _optionFingerprint(widget.w);
+    if (rawFingerprint.isEmpty ||
+        normalizePcStatsFingerprint(rawFingerprint) == null) {
+      return;
+    }
     final id = ++_healthRequestId;
     setState(() {
       _checkingHealth = true;
       _health = null;
       _healthError = null;
     });
-    final fetcher = widget.healthFetcher ?? fetchPcStatsHealth;
     try {
-      final health = await fetcher(widget.w);
+      final health = widget.healthFetcher != null
+          ? await widget.healthFetcher!(widget.w)
+          : await fetchPcStatsHealth(widget.w, dio: _ownedClientFor(widget.w));
       if (!mounted || id != _healthRequestId) return;
       setState(() {
         _checkingHealth = false;
@@ -682,13 +922,19 @@ class _PcStatsTileState extends State<PcStatsTile>
     if (rawAddress.isEmpty) return;
     final address = parsePcStatsAddress(rawAddress);
     if (address == null) return;
+    final rawFingerprint = _optionFingerprint(widget.w);
+    if (rawFingerprint.isEmpty ||
+        normalizePcStatsFingerprint(rawFingerprint) == null) {
+      return;
+    }
     if (_inFlight) return;
 
     final id = ++_requestId;
     _inFlight = true;
-    final fetcher = widget.fetcher ?? fetchPcStats;
     try {
-      final snapshot = await fetcher(widget.w);
+      final snapshot = widget.fetcher != null
+          ? await widget.fetcher!(widget.w)
+          : await fetchPcStats(widget.w, dio: _ownedClientFor(widget.w));
       if (!mounted || id != _requestId) return;
       final now = _now();
       _cache.write(address, snapshot, at: now);
@@ -711,7 +957,10 @@ class _PcStatsTileState extends State<PcStatsTile>
   @override
   void dispose() {
     _timer?.cancel();
+    _requestId++;
     _healthRequestId++;
+    _inFlight = false;
+    _closeClient();
     super.dispose();
   }
 
@@ -720,6 +969,8 @@ class _PcStatsTileState extends State<PcStatsTile>
     final theme = widget.w.theme;
     final rawAddress = _optionAddress(widget.w);
     final address = parsePcStatsAddress(rawAddress);
+    final rawFingerprint = _optionFingerprint(widget.w);
+    final fingerprint = normalizePcStatsFingerprint(rawFingerprint);
     final stats = _stats;
     final fetchedAt = _fetchedAt;
     final error = _error;
@@ -733,26 +984,47 @@ class _PcStatsTileState extends State<PcStatsTile>
     final configuredName = widget.w.option<String>('name', '').trim();
     final title = configuredName.isNotEmpty
         ? configuredName
-        : (stats != null && stats.host.isNotEmpty ? stats.host : 'PC stats');
+        : (stats != null && stats.host.isNotEmpty
+              ? stats.host
+              : tr('widget.dms1e4_pc_stats.name', 'PC stats'));
+
+    if (rawAddress.isEmpty) {
+      return _PcStatsMessageView(
+        theme: theme,
+        title: title,
+        message: pcStatsMissingAddressMessage,
+        icon: Icons.settings_ethernet,
+      );
+    }
+    if (address == null) {
+      return _PcStatsMessageView(
+        theme: theme,
+        title: title,
+        message: pcStatsInvalidAddressMessage,
+        icon: Icons.warning_amber_rounded,
+        color: StatusColours.of(theme).warn,
+      );
+    }
+    if (rawFingerprint.isEmpty) {
+      return _PcStatsMessageView(
+        theme: theme,
+        title: title,
+        message: pcStatsMissingFingerprintMessage,
+        icon: Icons.fingerprint,
+        color: StatusColours.of(theme).warn,
+      );
+    }
+    if (fingerprint == null) {
+      return _PcStatsMessageView(
+        theme: theme,
+        title: title,
+        message: pcStatsInvalidFingerprintMessage,
+        icon: Icons.fingerprint,
+        color: StatusColours.of(theme).warn,
+      );
+    }
 
     if (stats == null) {
-      if (rawAddress.isEmpty) {
-        return _PcStatsMessageView(
-          theme: theme,
-          title: title,
-          message: pcStatsMissingAddressMessage,
-          icon: Icons.settings_ethernet,
-        );
-      }
-      if (address == null) {
-        return _PcStatsMessageView(
-          theme: theme,
-          title: title,
-          message: pcStatsInvalidAddressMessage,
-          icon: Icons.warning_amber_rounded,
-          color: StatusColours.of(theme).warn,
-        );
-      }
       if (error != null) {
         return _PcStatsMessageView(
           theme: theme,
@@ -800,6 +1072,9 @@ IconData _errorIcon(PcStatsErrorKind kind) {
     case PcStatsErrorKind.configurationMissing:
     case PcStatsErrorKind.configurationInvalid:
       return Icons.settings_ethernet;
+    case PcStatsErrorKind.fingerprintMissing:
+    case PcStatsErrorKind.fingerprintInvalid:
+      return Icons.fingerprint;
     case PcStatsErrorKind.tls:
       return Icons.gpp_bad_outlined;
     case PcStatsErrorKind.unauthorized:
@@ -1354,7 +1629,7 @@ class _PcStatsDataView extends StatelessWidget {
           final useColumns = aspect >= 1.22;
           final cpuCard = _PcStatsMetricCard(
             theme: theme,
-            label: 'CPU',
+            label: tr('widget.dms1e4_pc_stats.cpu', 'CPU'),
             name: stats.cpu.name,
             usage: stats.cpu.usage,
             temp: stats.cpu.temp,
@@ -1363,18 +1638,27 @@ class _PcStatsDataView extends StatelessWidget {
                 stats.cpu.temp == null &&
                     stats.hasIssue(pcStatsIssueCpuTempUnavailable)
                 ? pcStatsCpuTempUnavailableTooltip
-                : 'Temperatura CPU',
+                : tr(
+                    'widget.dms1e4_pc_stats.cpuTemperature',
+                    'CPU temperature',
+                  ),
           );
           final gpuCard = _PcStatsMetricCard(
             theme: theme,
-            label: 'GPU',
+            label: tr('widget.dms1e4_pc_stats.gpu', 'GPU'),
             name: stats.gpu.name,
             usage: stats.gpu.usage,
             temp: stats.gpu.temp,
             tempKind: stats.gpu.tempKind,
             tempTooltip: stats.gpu.tempKind == 'hotspot'
-                ? 'Temperatura GPU (hotspot)'
-                : 'Temperatura GPU (core)',
+                ? tr(
+                    'widget.dms1e4_pc_stats.gpuTemperatureHotspot',
+                    'GPU temperature (hotspot)',
+                  )
+                : tr(
+                    'widget.dms1e4_pc_stats.gpuTemperatureCore',
+                    'GPU temperature (core)',
+                  ),
           );
           final metrics = useColumns
               ? Row(
@@ -2013,9 +2297,12 @@ class _PcStatsMetricCard extends StatelessWidget {
   final String? tempKind;
   final String tempTooltip;
 
-  String _percent(double? value) => value == null ? 'n/d' : '${value.round()}%';
-  String _temperature(double? value) =>
-      value == null ? 'n/d' : '${value.round()} °C';
+  String _percent(double? value) => value == null
+      ? tr('widget.dms1e4_pc_stats.notAvailable', 'n/a')
+      : '${value.round()}%';
+  String _temperature(double? value) => value == null
+      ? tr('widget.dms1e4_pc_stats.notAvailable', 'n/a')
+      : '${value.round()} °C';
 
   TextStyle _labelStyle(double unit) => TextStyle(
     color: theme.accent,
@@ -2055,11 +2342,17 @@ class _PcStatsMetricCard extends StatelessWidget {
     );
     final accent = usageColor == theme.textPrimary ? theme.accent : usageColor;
     final metricName = (name ?? '').trim();
-    final tooltip =
-        '$label'
-        '${metricName.isNotEmpty ? ' · $metricName' : ''}'
-        ' · utilizzo ${_percent(usage)}'
-        ' · $tempTooltip ${_temperature(temp)}';
+    final tooltip = tr(
+      'widget.dms1e4_pc_stats.metricSemantics',
+      '{label}{name} · usage {usage} · {tempLabel} {temperature}',
+      {
+        'label': label,
+        'name': metricName.isEmpty ? '' : ' · $metricName',
+        'usage': _percent(usage),
+        'tempLabel': tempTooltip,
+        'temperature': _temperature(temp),
+      },
+    );
     return Semantics(
       label: tooltip,
       child: DecoratedBox(
@@ -2279,8 +2572,12 @@ final pcStatsWidgetType = DashboardWidgetType(
   type: 'dms1e4_pc_stats',
   name: 'PC stats',
   description:
-      'CPU and GPU usage and temperatures of a Windows PC on your home '
-      'network. Fits any tile from 2x2 up; 3x3 recommended.',
+      'CPU and GPU usage and temperatures of a Windows PC on a home network '
+      'over HTTPS. Install from https://github.com/dms1e4/PFMonitor: Windows '
+      'service HomeCanvasPcStats, firewall rule for the panel IP only, '
+      'optional third-party kernel driver PawnIO for CPU temp (separate, '
+      'explicit consent, verified hash/version/signature; without it CPU temp '
+      'n/a, cpu_temp_unavailable). Fits 2x2 up; 3x3 recommended.',
   glyph: '🖥️',
   category: WidgetCategory.homeLab,
   defaultWidth: 3,
@@ -2294,9 +2591,14 @@ final pcStatsWidgetType = DashboardWidgetType(
       label: 'Address',
       defaultValue: '',
       help:
-          "HTTPS address of the PC stats host, set in the tile's settings: "
-          'private IPv4 and explicit port, for example '
-          'https://192.168.1.213:8765 (no HTTP, path or query).',
+          'HTTPS address of the PC stats host from '
+          'https://github.com/dms1e4/PFMonitor, for example '
+          'https://192.168.1.213:8765 (private IPv4, explicit port, no HTTP, '
+          'path or query). The installer sets up the HomeCanvasPcStats '
+          'Windows service and a firewall rule for the panel IP only; PawnIO '
+          'is an optional third-party kernel driver for CPU temperature '
+          '(separate, explicit consent, verified hash/version/signature; '
+          'without it CPU temp shows n/a).',
     ),
     WidgetOption(
       key: 'name',
@@ -2321,20 +2623,34 @@ final pcStatsWidgetType = DashboardWidgetType(
       kind: OptionKind.secret,
       defaultValue: '',
       help:
-          'Optional bearer token, needed only if the host requires one '
-          '(install.ps1 -GenerateToken). Regenerate it with '
+          'Optional bearer token from the PFMonitor installer '
+          '(install.ps1 -GenerateToken) or wizard at '
+          'https://github.com/dms1e4/PFMonitor. Rotate it with '
           'HomeCanvasPcStats.exe --rotate-token. HomeCanvas stores it '
           'unencrypted in its configuration.',
+    ),
+    WidgetOption(
+      key: 'fingerprint',
+      label: 'Certificate fingerprint (SHA-256)',
+      defaultValue: '',
+      help:
+          'SHA-256 fingerprint of the PC server certificate shown by '
+          'install.ps1 or the PFMonitor wizard at '
+          'https://github.com/dms1e4/PFMonitor (64 hex characters; colons '
+          'and spaces are allowed). The tile trusts only the PC certificate '
+          'with this SHA-256 fingerprint; the installer sets up the Windows '
+          'service, firewall rule and optional PawnIO kernel driver for CPU '
+          'temperature.',
     ),
   ],
   preview: const [
     PreviewLine('PC stats', scale: 0.12, accent: true),
-    PreviewLine('CPU  12%  ·  54 °C', scale: 0.19),
-    PreviewLine('GPU  33%  ·  61 °C', scale: 0.19),
-    PreviewLine('Aggiornato ora', scale: 0.085, muted: true),
+    PreviewLine('CPU  12%  ·  54 °C', scale: 0.10),
+    PreviewLine('GPU  33%  ·  61 °C', scale: 0.10),
+    PreviewLine('Updated now', scale: 0.085, muted: true),
   ],
   build: (context, w) => PcStatsTile(w: w),
 );
 
-/// Tipi registrati da questo add-on.
+/// Types registered by this add-on.
 final widgetTypes = <DashboardWidgetType>[pcStatsWidgetType];

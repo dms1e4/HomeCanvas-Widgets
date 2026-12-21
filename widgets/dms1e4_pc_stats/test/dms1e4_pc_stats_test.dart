@@ -10,6 +10,7 @@ import 'package:home_canvas/dashboard/dashboard_theme.dart';
 import 'package:home_canvas/dashboard/widget_registry.dart';
 import 'package:home_canvas/dashboard/widgets/custom/addons/dms1e4_pc_stats/dms1e4_pc_stats.dart';
 import 'package:home_canvas/dashboard/widgets/custom/addons/dms1e4_pc_stats/pc_stats_api.dart';
+import 'package:home_canvas/l10n/l10n.dart';
 
 const String _statsBody = '''
 {
@@ -55,6 +56,14 @@ const String _longNamesStatsBody = '''
 }
 ''';
 
+/// Test-only valid SHA-256 fingerprint (64 lowercase hex characters).
+const String _fakeFingerprint =
+    '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+/// Second test-only valid SHA-256 fingerprint, different from the first.
+const String _fakeFingerprint2 =
+    'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
+
 PcStatsSnapshot _snapshot({String host = 'SIMONE', double cpuUsage = 12.4}) =>
     PcStatsSnapshot.parse(
       _statsBody
@@ -73,7 +82,7 @@ DashboardWidgetContext _ctx([
     y: 0,
     width: 3,
     height: 3,
-    options: Map<String, dynamic>.from(options),
+    options: <String, dynamic>{'fingerprint': _fakeFingerprint, ...options},
   ),
   theme: theme ?? kBuiltInThemes.first,
 );
@@ -110,12 +119,28 @@ Future<void> _pumpFetch(WidgetTester tester) async {
   await tester.pump();
 }
 
+Future<void> _pumpHttpFetch(WidgetTester tester) async {
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 1));
+  }
+}
+
 class _FakeAdapter implements HttpClientAdapter {
-  _FakeAdapter(this.body, {this.status = 200});
+  _FakeAdapter(
+    this.body, {
+    this.status = 200,
+    this.bodyForPath,
+    this.statusForPath,
+  });
 
   final String body;
   final int status;
+  final String Function(String path)? bodyForPath;
+  final int Function(String path)? statusForPath;
   final List<RequestOptions> requests = [];
+  int closeCalls = 0;
+  bool closed = false;
+  bool closedWithForce = false;
 
   @override
   Future<ResponseBody> fetch(
@@ -124,9 +149,10 @@ class _FakeAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests.add(options);
+    final path = options.uri.path;
     return ResponseBody.fromString(
-      body,
-      status,
+      bodyForPath?.call(path) ?? body,
+      statusForPath?.call(path) ?? status,
       headers: {
         Headers.contentTypeHeader: [Headers.jsonContentType],
       },
@@ -134,7 +160,11 @@ class _FakeAdapter implements HttpClientAdapter {
   }
 
   @override
-  void close({bool force = false}) {}
+  void close({bool force = false}) {
+    closeCalls++;
+    closed = true;
+    closedWithForce = force;
+  }
 }
 
 void main() {
@@ -154,14 +184,25 @@ void main() {
       expect(widgetTypes, [pcStatsWidgetType]);
 
       final options = {for (final o in t.options) o.key: o};
-      expect(options.keys, ['address', 'name', 'refresh', 'token']);
+      expect(options.keys, [
+        'address',
+        'name',
+        'refresh',
+        'token',
+        'fingerprint',
+      ]);
 
       expect(options['address']!.kind, OptionKind.text);
       expect(options['address']!.defaultValue, '');
       expect(options['address']!.help, contains('https://192.168.1.213:8765'));
-      expect(options['address']!.help, contains("tile's settings"));
-      expect(options['address']!.help, contains('private IPv4'));
-      expect(options['address']!.help, contains('port'));
+      expect(
+        options['address']!.help,
+        contains('https://github.com/dms1e4/PFMonitor'),
+      );
+      expect(options['address']!.help, contains('Windows service'));
+      expect(options['address']!.help, contains('firewall rule'));
+      expect(options['address']!.help, contains('PawnIO'));
+      expect(options['address']!.help, contains('n/a'));
       expect(options['name']!.kind, OptionKind.text);
       expect(options['name']!.help, contains('Optional'));
       expect(options['refresh']!.kind, OptionKind.choice);
@@ -172,12 +213,50 @@ void main() {
       expect(options['token']!.kind, OptionKind.secret);
       expect(options['token']!.defaultValue, '');
       expect(options['token']!.help, contains('Optional'));
+      expect(
+        options['token']!.help,
+        contains('https://github.com/dms1e4/PFMonitor'),
+      );
       expect(options['token']!.help, contains('--rotate-token'));
       expect(options['token']!.help, contains('unencrypted'));
+      expect(options['fingerprint']!.kind, OptionKind.text);
+      expect(
+        options['fingerprint']!.label,
+        'Certificate fingerprint (SHA-256)',
+      );
+      expect(options['fingerprint']!.defaultValue, '');
+      expect(
+        options['fingerprint']!.help,
+        contains('https://github.com/dms1e4/PFMonitor'),
+      );
+      expect(options['fingerprint']!.help, contains('SHA-256'));
+      expect(options['fingerprint']!.help, contains('Windows service'));
+      expect(options['fingerprint']!.help, contains('PawnIO'));
 
       expect(t.preview, isNotEmpty);
+      final previewTexts = t.preview.map((line) => line.text).toList();
+      expect(previewTexts, [
+        'PC stats',
+        'CPU  12%  ·  54 °C',
+        'GPU  33%  ·  61 °C',
+        'Updated now',
+      ]);
+      for (final line in t.preview.where(
+        (line) => line.text.startsWith('CPU ') || line.text.startsWith('GPU '),
+      )) {
+        expect(line.text, contains('°C'));
+        expect(line.text, contains('·'));
+        expect(line.scale, lessThanOrEqualTo(0.10));
+      }
+      expect(t.description, contains('https://github.com/dms1e4/PFMonitor'));
+      expect(t.description, contains('HomeCanvasPcStats'));
+      expect(t.description, contains('firewall rule'));
+      expect(t.description, contains('PawnIO'));
+      expect(t.description, contains('n/a'));
+      expect(t.description, contains('cpu_temp_unavailable'));
       expect(t.description, contains('2x2'));
       expect(t.description, contains('3x3'));
+      expect(t.description.length, lessThanOrEqualTo(400));
       expect(options['name']!.help, contains('3x3'));
       expect(options['name']!.help, contains('2x2'));
     });
@@ -213,14 +292,22 @@ void main() {
           'https://172.31.255.254:8765',
         );
         expect(
-          parsePcStatsAddress('https://127.0.0.1:8765')?.toString(),
-          'https://127.0.0.1:8765',
+          parsePcStatsAddress('https://172.16.0.0:8765')?.toString(),
+          'https://172.16.0.0:8765',
+        );
+        expect(
+          parsePcStatsAddress('https://192.168.0.0:8765')?.toString(),
+          'https://192.168.0.0:8765',
+        );
+        expect(
+          parsePcStatsAddress('https://192.168.255.255:8765')?.toString(),
+          'https://192.168.255.255:8765',
         );
       },
     );
 
     test(
-      'rejects missing, non-HTTPS, public, hostname and decorated addresses',
+      'rejects loopback, link-local, public, hostname and decorated addresses',
       () {
         for (final raw in <String>[
           '',
@@ -231,6 +318,24 @@ void main() {
           'https://192.168.1.213:0',
           'https://192.168.1.213:65536',
           'https://8.8.8.8:8765',
+          'https://127.0.0.1:8765',
+          'https://127.0.0.2:8765',
+          'https://127.255.255.255:8765',
+          'https://127.1:8765',
+          'https://127.0.0.1/',
+          'https://169.254.169.254:8765',
+          'https://169.254.0.1:8765',
+          'https://0x7f.0.0.1:8765',
+          'https://0x7f000001:8765',
+          'https://2130706433:8765',
+          'https://0177.0.0.1:8765',
+          'https://127.0.0.1.nip.io:8765',
+          'https://192.168.1.213.nip.io:8765',
+          'https://192.168.1.213:8765@evil.example',
+          'https://evil.example@192.168.1.213:8765',
+          'https://[::ffff:192.168.1.213]:8765',
+          'https://[::ffff:127.0.0.1]:8765',
+          'https://[::1]:8765',
           'https://172.15.0.1:8765',
           'https://172.32.0.1:8765',
           'https://192.169.1.1:8765',
@@ -250,36 +355,73 @@ void main() {
     );
   });
 
+  group('fingerprint normalization', () {
+    test('accepts upper/lower case with colons and spaces', () {
+      expect(normalizePcStatsFingerprint(_fakeFingerprint), _fakeFingerprint);
+      expect(
+        normalizePcStatsFingerprint(_fakeFingerprint.toUpperCase()),
+        _fakeFingerprint,
+      );
+      final colonSeparated = [
+        for (var i = 0; i < 32; i++)
+          _fakeFingerprint.substring(i * 2, i * 2 + 2),
+      ].join(':').toUpperCase();
+      expect(
+        normalizePcStatsFingerprint(' $colonSeparated '),
+        _fakeFingerprint,
+      );
+      expect(
+        normalizePcStatsFingerprint(
+          _fakeFingerprint.replaceAllMapped(RegExp(r'.{8}'), (m) => '${m[0]} '),
+        ),
+        _fakeFingerprint,
+      );
+    });
+
+    test('rejects missing, short, non-hex and unsupported separators', () {
+      for (final raw in <String>[
+        '',
+        '   ',
+        'a' * 63,
+        'a' * 65,
+        'g' * 64,
+        '${_fakeFingerprint.substring(2)}-aa',
+        '${_fakeFingerprint.substring(2)}:',
+        'sha256:$_fakeFingerprint',
+      ]) {
+        expect(normalizePcStatsFingerprint(raw), isNull, reason: raw);
+      }
+    });
+  });
+
   group('fetchPcStats', () {
-    test(
-      'configures HomeCanvas client timeouts, redirects and fixed path',
-      () async {
-        final client = pcStatsHttpClient();
-        addTearDown(() => client.close(force: true));
-        expect(client.options.connectTimeout, const Duration(seconds: 2));
-        expect(client.options.receiveTimeout, const Duration(seconds: 4));
-        expect(client.options.followRedirects, isFalse);
+    test('configures HomeCanvas client timeouts, redirects, pinning and fixed path', () async {
+      final base = Uri.parse('https://192.168.1.213:8765');
+      final client = pcStatsHttpClient(base, _fakeFingerprint);
+      addTearDown(() => client.close(force: true));
+      expect(client.options.connectTimeout, const Duration(seconds: 2));
+      expect(client.options.receiveTimeout, const Duration(seconds: 4));
+      expect(client.options.followRedirects, isFalse);
 
-        final adapter = _FakeAdapter(_statsBody);
-        final dio = pcStatsDioWithAdapter(adapter);
-        final snapshot = await fetchPcStats(
-          _ctx({
-            'address': 'https://192.168.1.213:8765/',
-            'token': '  not-a-real-token  ',
-          }),
-          dio: dio,
-        );
+      final adapter = _FakeAdapter(_statsBody);
+      final dio = pcStatsDioWithAdapter(adapter);
+      final snapshot = await fetchPcStats(
+        _ctx({
+          'address': 'https://192.168.1.213:8765/',
+          'token': '  not-a-real-token  ',
+        }),
+        dio: dio,
+      );
 
-        expect(snapshot.cpu.usage, 12.4);
-        expect(adapter.requests, hasLength(1));
-        final req = adapter.requests.single;
-        expect(req.uri.toString(), 'https://192.168.1.213:8765/v1/stats');
-        expect(req.method, 'GET');
-        expect(req.followRedirects, isFalse);
-        expect(req.responseType, ResponseType.plain);
-        expect(req.headers['Authorization'], 'Bearer not-a-real-token');
-      },
-    );
+      expect(snapshot.cpu.usage, 12.4);
+      expect(adapter.requests, hasLength(1));
+      final req = adapter.requests.single;
+      expect(req.uri.toString(), 'https://192.168.1.213:8765/v1/stats');
+      expect(req.method, 'GET');
+      expect(req.followRedirects, isFalse);
+      expect(req.responseType, ResponseType.plain);
+      expect(req.headers['Authorization'], 'Bearer not-a-real-token');
+    });
 
     test('omits Authorization when the token option is empty', () async {
       final adapter = _FakeAdapter(_statsBody);
@@ -296,48 +438,100 @@ void main() {
       );
     });
 
-    test(
-      'rejects missing or invalid configuration before any network call',
-      () async {
-        final adapter = _FakeAdapter(_statsBody);
-        final dio = pcStatsDioWithAdapter(adapter);
+    test('rejects missing or invalid address and fingerprint before any network call', () async {
+      final adapter = _FakeAdapter(_statsBody);
+      final dio = pcStatsDioWithAdapter(adapter);
 
-        await expectLater(
-          fetchPcStats(_ctx(), dio: dio),
-          throwsA(
-            isA<PcStatsConfigurationException>().having(
-              (e) => e.missing,
-              'missing',
-              isTrue,
-            ),
+      await expectLater(
+        fetchPcStats(_ctx({'fingerprint': _fakeFingerprint}), dio: dio),
+        throwsA(
+          isA<PcStatsConfigurationException>()
+              .having(
+                (e) => e.problem,
+                'problem',
+                PcStatsConfigurationProblem.addressMissing,
+              )
+              .having((e) => e.missing, 'missing', isTrue),
+        ),
+      );
+      await expectLater(
+        fetchPcStats(
+          _ctx({
+            'address': 'http://192.168.1.213:8765',
+            'fingerprint': _fakeFingerprint,
+          }),
+          dio: dio,
+        ),
+        throwsA(
+          isA<PcStatsConfigurationException>().having(
+            (e) => e.problem,
+            'problem',
+            PcStatsConfigurationProblem.addressInvalid,
           ),
-        );
-        await expectLater(
-          fetchPcStats(
-            _ctx({'address': 'http://192.168.1.213:8765'}),
-            dio: dio,
+        ),
+      );
+      await expectLater(
+        fetchPcStats(
+          _ctx({
+            'address': 'https://8.8.8.8:8765',
+            'fingerprint': _fakeFingerprint,
+          }),
+          dio: dio,
+        ),
+        throwsA(
+          isA<PcStatsConfigurationException>().having(
+            (e) => e.problem,
+            'problem',
+            PcStatsConfigurationProblem.addressInvalid,
           ),
-          throwsA(
-            isA<PcStatsConfigurationException>().having(
-              (e) => e.missing,
-              'missing',
-              isFalse,
-            ),
+        ),
+      );
+      await expectLater(
+        fetchPcStats(
+          _ctx({'address': 'https://192.168.1.213:8765', 'fingerprint': ''}),
+          dio: dio,
+        ),
+        throwsA(
+          isA<PcStatsConfigurationException>()
+              .having(
+                (e) => e.problem,
+                'problem',
+                PcStatsConfigurationProblem.fingerprintMissing,
+              )
+              .having((e) => e.missing, 'missing', isTrue),
+        ),
+      );
+      await expectLater(
+        fetchPcStats(
+          _ctx({
+            'address': 'https://192.168.1.213:8765',
+            'fingerprint': 'not-a-fingerprint',
+          }),
+          dio: dio,
+        ),
+        throwsA(
+          isA<PcStatsConfigurationException>().having(
+            (e) => e.problem,
+            'problem',
+            PcStatsConfigurationProblem.fingerprintInvalid,
           ),
-        );
-        await expectLater(
-          fetchPcStats(_ctx({'address': 'https://8.8.8.8:8765'}), dio: dio),
-          throwsA(
-            isA<PcStatsConfigurationException>().having(
-              (e) => e.missing,
-              'missing',
-              isFalse,
-            ),
+        ),
+      );
+      await expectLater(
+        fetchPcStatsHealth(
+          _ctx({'address': 'https://192.168.1.213:8765', 'fingerprint': ''}),
+          dio: dio,
+        ),
+        throwsA(
+          isA<PcStatsConfigurationException>().having(
+            (e) => e.problem,
+            'problem',
+            PcStatsConfigurationProblem.fingerprintMissing,
           ),
-        );
-        expect(adapter.requests, isEmpty);
-      },
-    );
+        ),
+      );
+      expect(adapter.requests, isEmpty);
+    });
 
     test(
       'maps HTTP errors including redirects and 401 to PcStatsHttpException',
@@ -461,10 +655,14 @@ void main() {
   group('classification and thresholds', () {
     test('classifies every error condition to a distinct kind and message', () {
       final errors = <Object, PcStatsErrorKind>{
-        const PcStatsConfigurationException.missing():
+        const PcStatsConfigurationException.addressMissing():
             PcStatsErrorKind.configurationMissing,
-        const PcStatsConfigurationException.invalid():
+        const PcStatsConfigurationException.addressInvalid():
             PcStatsErrorKind.configurationInvalid,
+        const PcStatsConfigurationException.fingerprintMissing():
+            PcStatsErrorKind.fingerprintMissing,
+        const PcStatsConfigurationException.fingerprintInvalid():
+            PcStatsErrorKind.fingerprintInvalid,
         const PcStatsTlsException(): PcStatsErrorKind.tls,
         const PcStatsTimeoutException(): PcStatsErrorKind.timeout,
         const PcStatsUnreachableException(): PcStatsErrorKind.unreachable,
@@ -482,7 +680,7 @@ void main() {
       }
       expect(messages.length, errors.length);
       expect(
-        pcStatsErrorFor(PcStatsHttpException(401)).message,
+        pcStatsErrorFor(const PcStatsHttpException(401)).message,
         contains('token'),
       );
       expect(
@@ -491,53 +689,147 @@ void main() {
       );
     });
 
-    test('onboarding messages are distinct and name the next action', () {
-      expect(pcStatsMissingAddressMessage, contains('impostazioni'));
+    test(
+      'onboarding messages are British English and name the next action',
+      () {
+        expect(pcStatsMissingAddressMessage, contains('settings'));
+        expect(
+          pcStatsMissingAddressMessage,
+          contains('https://192.168.1.213:8765'),
+        );
+        expect(pcStatsInvalidAddressMessage, contains('settings'));
+        expect(
+          pcStatsInvalidAddressMessage,
+          contains('https://192.168.1.213:8765'),
+        );
+        expect(
+          pcStatsMissingAddressMessage,
+          isNot(pcStatsInvalidAddressMessage),
+        );
+        expect(pcStatsMissingFingerprintMessage, contains('SHA-256'));
+        expect(pcStatsMissingFingerprintMessage, contains('settings'));
+        expect(
+          pcStatsMissingFingerprintMessage,
+          contains('https://github.com/dms1e4/PFMonitor'),
+        );
+        expect(pcStatsInvalidFingerprintMessage, contains('64-character'));
+        expect(
+          pcStatsInvalidFingerprintMessage,
+          isNot(pcStatsMissingFingerprintMessage),
+        );
+        expect(pcStatsLoadingMessage, contains('First reading'));
+        expect(pcStatsTlsErrorMessage, contains("PC's certificate"));
+        expect(pcStatsTlsErrorMessage, contains('fingerprint'));
+        expect(
+          pcStatsTlsErrorMessage,
+          contains('https://github.com/dms1e4/PFMonitor'),
+        );
+        expect(pcStatsTlsErrorMessage, isNot(contains('install-panel-ca')));
+        expect(pcStatsTlsErrorMessage, isNot(contains('trust store')));
+        expect(pcStatsUnauthorizedMessage, contains('401'));
+        expect(pcStatsUnauthorizedMessage, contains('token'));
+        expect(pcStatsUnauthorizedMessage, contains('settings'));
+        expect(pcStatsUnauthorizedMessage, contains('--rotate-token'));
+        expect(pcStatsTimeoutMessage, contains('Timed out'));
+        expect(pcStatsTimeoutMessage, contains('PC'));
+        expect(pcStatsTimeoutMessage, contains('network'));
+        expect(pcStatsUnreachableMessage, contains('firewall'));
+        expect(pcStatsUnreachableMessage, contains('PC'));
+        expect(pcStatsUnsupportedSchemaMessage, contains('Unsupported schema'));
+        expect(pcStatsUnsupportedSchemaMessage, contains('update'));
+        expect(pcStatsInvalidResponseMessage, contains('address'));
+        expect(pcStatsInvalidResponseMessage, contains('version'));
+        expect(pcStatsHttpErrorMessage(500), contains('HTTP 500'));
+        expect(pcStatsHttpErrorMessage(404), contains('HTTP 404'));
+        expect(pcStatsHttpErrorMessage(500), contains('address'));
+        expect(pcStatsHttpErrorMessage(500), contains('version'));
+        expect(pcStatsCpuTempUnavailableNote, contains('cpu_temp_unavailable'));
+        expect(pcStatsCpuTempUnavailableNote, contains('n/a'));
+        expect(pcStatsCpuTempUnavailableNote, contains('PawnIO'));
+        expect(pcStatsCpuTempUnavailableNote, isNot(contains('n/d')));
+        expect(
+          pcStatsCpuTempUnavailableTooltip,
+          contains('install.ps1 -Verify'),
+        );
+        expect(
+          pcStatsCpuTempUnavailableTooltip,
+          contains('https://github.com/dms1e4/PFMonitor'),
+        );
+        expect(pcStatsVerifyConnectionLabel, 'Check connection');
+        expect(pcStatsVerifyingMessage, contains('Checking connection'));
+        final all = <String>{
+          pcStatsMissingAddressMessage,
+          pcStatsInvalidAddressMessage,
+          pcStatsMissingFingerprintMessage,
+          pcStatsInvalidFingerprintMessage,
+          pcStatsLoadingMessage,
+          pcStatsTlsErrorMessage,
+          pcStatsUnauthorizedMessage,
+          pcStatsTimeoutMessage,
+          pcStatsUnreachableMessage,
+          pcStatsUnsupportedSchemaMessage,
+          pcStatsInvalidResponseMessage,
+          pcStatsHttpErrorMessage(500),
+        };
+        expect(all.length, 12);
+        for (final message in all) {
+          for (final italian in <String>[
+            'Aggiornato',
+            'Lettura iniziale',
+            'Verifica connessione',
+            'Temperatura',
+            'impostazioni',
+            'non valido',
+            'n/d',
+          ]) {
+            expect(message, isNot(contains(italian)), reason: message);
+          }
+        }
+      },
+    );
+
+    test('uses widget.dms1e4_pc_stats tr keys and placeholders', () {
+      L10n.instance.debugUse('xx', const {
+        'widget.dms1e4_pc_stats.ageNow': 'NOW',
+        'widget.dms1e4_pc_stats.ageSeconds': '{n} sec ago',
+        'widget.dms1e4_pc_stats.ageMinutes': '{n} mins ago',
+        'widget.dms1e4_pc_stats.ageHours': '{n} hrs ago',
+        'widget.dms1e4_pc_stats.ageDays': '{n} days ago',
+        'widget.dms1e4_pc_stats.updated': 'U {age}',
+        'widget.dms1e4_pc_stats.lastData': 'L {age}',
+        'widget.dms1e4_pc_stats.httpError': 'E {status}',
+        'widget.dms1e4_pc_stats.connectionOk': 'C {version}',
+        'widget.dms1e4_pc_stats.notAvailable': 'N/A',
+        'widget.dms1e4_pc_stats.option.address.label': 'ADDR',
+      });
+      addTearDown(() => L10n.instance.debugUse('en-GB', const {}));
+      expect(formatPcStatsAge(Duration.zero), 'NOW');
+      expect(formatPcStatsAge(const Duration(seconds: 5)), '5 sec ago');
+      expect(formatPcStatsAge(const Duration(minutes: 5)), '5 mins ago');
+      expect(formatPcStatsAge(const Duration(hours: 5)), '5 hrs ago');
+      expect(formatPcStatsAge(const Duration(days: 5)), '5 days ago');
       expect(
-        pcStatsMissingAddressMessage,
-        contains('https://192.168.1.213:8765'),
+        pcStatsAgeLabel(const Duration(seconds: 5), stale: false),
+        'U 5 sec ago',
       );
-      expect(pcStatsInvalidAddressMessage, contains('impostazioni'));
       expect(
-        pcStatsInvalidAddressMessage,
-        contains('https://192.168.1.213:8765'),
+        pcStatsAgeLabel(const Duration(seconds: 5), stale: true),
+        'L 5 sec ago',
       );
-      expect(pcStatsMissingAddressMessage, isNot(pcStatsInvalidAddressMessage));
-      expect(pcStatsLoadingMessage, contains('Lettura'));
-      expect(pcStatsTlsErrorMessage, contains('TLS/CA'));
-      expect(pcStatsTlsErrorMessage, contains('install-panel-ca.sh'));
-      expect(pcStatsUnauthorizedMessage, contains('401'));
-      expect(pcStatsUnauthorizedMessage, contains('token'));
-      expect(pcStatsUnauthorizedMessage, contains('impostazioni'));
-      expect(pcStatsUnauthorizedMessage, contains('--rotate-token'));
-      expect(pcStatsTimeoutMessage, contains('Timeout'));
-      expect(pcStatsTimeoutMessage, contains('PC'));
-      expect(pcStatsTimeoutMessage, contains('rete'));
-      expect(pcStatsUnreachableMessage, contains('firewall'));
-      expect(pcStatsUnreachableMessage, contains('PC'));
-      expect(pcStatsUnsupportedSchemaMessage, contains('aggiorna'));
-      expect(pcStatsInvalidResponseMessage, contains('indirizzo'));
-      expect(pcStatsInvalidResponseMessage, contains('versione'));
-      expect(pcStatsHttpErrorMessage(500), contains('HTTP 500'));
-      expect(pcStatsHttpErrorMessage(404), contains('HTTP 404'));
-      expect(pcStatsHttpErrorMessage(500), contains('indirizzo'));
-      expect(pcStatsCpuTempUnavailableNote, contains('cpu_temp_unavailable'));
-      expect(pcStatsCpuTempUnavailableNote, contains('n/d'));
-      expect(pcStatsCpuTempUnavailableNote, contains('PawnIO'));
-      expect(pcStatsCpuTempUnavailableTooltip, contains('install.ps1 -Verify'));
-      final all = <String>{
-        pcStatsMissingAddressMessage,
-        pcStatsInvalidAddressMessage,
-        pcStatsLoadingMessage,
-        pcStatsTlsErrorMessage,
-        pcStatsUnauthorizedMessage,
-        pcStatsTimeoutMessage,
-        pcStatsUnreachableMessage,
-        pcStatsUnsupportedSchemaMessage,
-        pcStatsInvalidResponseMessage,
-        pcStatsHttpErrorMessage(500),
-      };
-      expect(all.length, 10);
+      expect(pcStatsHttpErrorMessage(500), 'E 500');
+      expect(
+        pcStatsConnectionOkMessage(
+          const PcStatsHealth(status: 'ok', version: '1.2.3'),
+        ),
+        'C 1.2.3',
+      );
+      expect(
+        L10n.instance.t(
+          'widget.dms1e4_pc_stats.option.address.label',
+          'Address',
+        ),
+        'ADDR',
+      );
     });
 
     test('temperature thresholds distinguish core and hotspot; usage thresholds apply', () {
@@ -558,20 +850,20 @@ void main() {
     });
 
     test('formats age and marks stale data as old', () {
-      expect(formatPcStatsAge(Duration.zero), 'ora');
-      expect(formatPcStatsAge(const Duration(seconds: 1)), '1 s fa');
-      expect(formatPcStatsAge(const Duration(seconds: 59)), '59 s fa');
-      expect(formatPcStatsAge(const Duration(seconds: 60)), '1 min fa');
-      expect(formatPcStatsAge(const Duration(minutes: 61)), '1 h fa');
-      expect(formatPcStatsAge(const Duration(hours: 25)), '1 g fa');
-      expect(formatPcStatsAge(const Duration(seconds: -5)), 'ora');
+      expect(formatPcStatsAge(Duration.zero), 'now');
+      expect(formatPcStatsAge(const Duration(seconds: 1)), '1 s ago');
+      expect(formatPcStatsAge(const Duration(seconds: 59)), '59 s ago');
+      expect(formatPcStatsAge(const Duration(seconds: 60)), '1 min ago');
+      expect(formatPcStatsAge(const Duration(minutes: 61)), '1 h ago');
+      expect(formatPcStatsAge(const Duration(hours: 25)), '1 d ago');
+      expect(formatPcStatsAge(const Duration(seconds: -5)), 'now');
       expect(
         pcStatsAgeLabel(const Duration(seconds: 5), stale: false),
-        'Aggiornato 5 s fa',
+        'Updated 5 s ago',
       );
       expect(
         pcStatsAgeLabel(const Duration(seconds: 45), stale: true),
-        'Ultimo dato: 45 s fa',
+        'Last data: 45 s ago',
       );
     });
   });
@@ -696,6 +988,61 @@ void main() {
     );
 
     testWidgets(
+      'shows actionable missing and invalid fingerprint states without fetching',
+      (tester) async {
+        var calls = 0;
+        var healthCalls = 0;
+        Future<PcStatsSnapshot> fetcher(DashboardWidgetContext w) async {
+          calls++;
+          return PcStatsSnapshot.parse(_statsBody);
+        }
+
+        Future<PcStatsHealth> healthFetcher(DashboardWidgetContext w) async {
+          healthCalls++;
+          return const PcStatsHealth(status: 'ok', version: '1.0.0');
+        }
+
+        await tester.pumpWidget(
+          _host(
+            PcStatsTile(
+              w: _ctx({
+                'address': 'https://192.168.1.213:8765',
+                'fingerprint': '',
+              }),
+              fetcher: fetcher,
+              healthFetcher: healthFetcher,
+            ),
+          ),
+        );
+        await _pumpFetch(tester);
+        expect(calls, 0);
+        expect(healthCalls, 0);
+        expect(find.text(pcStatsMissingFingerprintMessage), findsOneWidget);
+        expect(find.byKey(pcStatsVerifyKey), findsNothing);
+
+        await tester.pumpWidget(
+          _host(
+            PcStatsTile(
+              w: _ctx({
+                'address': 'https://192.168.1.213:8765',
+                'fingerprint': 'not-a-fingerprint',
+              }),
+              fetcher: fetcher,
+              healthFetcher: healthFetcher,
+            ),
+          ),
+        );
+        await _pumpFetch(tester);
+        expect(calls, 0);
+        expect(healthCalls, 0);
+        expect(find.text(pcStatsInvalidFingerprintMessage), findsOneWidget);
+        expect(find.byKey(pcStatsVerifyKey), findsNothing);
+
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets(
       'shows loading first and then complete data after the first frame',
       (tester) async {
         final completer = Completer<PcStatsSnapshot>();
@@ -735,6 +1082,49 @@ void main() {
         await tester.pumpWidget(const SizedBox());
       },
     );
+
+    testWidgets('starts a fresh request when the pinned fingerprint changes', (
+      tester,
+    ) async {
+      var calls = 0;
+      final cache = PcStatsCache();
+      Future<PcStatsSnapshot> fetcher(DashboardWidgetContext w) async {
+        calls++;
+        return PcStatsSnapshot.parse(_statsBody);
+      }
+
+      await tester.pumpWidget(
+        _host(
+          PcStatsTile(
+            w: _ctx({
+              'address': 'https://192.168.1.213:8765',
+              'fingerprint': _fakeFingerprint,
+            }),
+            cache: cache,
+            fetcher: fetcher,
+          ),
+        ),
+      );
+      await _pumpFetch(tester);
+      expect(calls, 1);
+
+      await tester.pumpWidget(
+        _host(
+          PcStatsTile(
+            w: _ctx({
+              'address': 'https://192.168.1.213:8765',
+              'fingerprint': _fakeFingerprint.toUpperCase(),
+            }),
+            cache: cache,
+            fetcher: fetcher,
+          ),
+        ),
+      );
+      await _pumpFetch(tester);
+      expect(calls, 2);
+
+      await tester.pumpWidget(const SizedBox());
+    });
 
     testWidgets('never fetches in build and polls while visible', (
       tester,
@@ -862,7 +1252,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('shows n/d for missing metrics without false alarms', (
+    testWidgets('shows n/a for missing metrics without false alarms', (
       tester,
     ) async {
       final cache = PcStatsCache();
@@ -879,7 +1269,7 @@ void main() {
 
       expect(find.text('SIMONE'), findsOneWidget);
       expect(find.text('3%'), findsOneWidget);
-      expect(find.text('n/d'), findsOneWidget);
+      expect(find.text('n/a'), findsOneWidget);
       expect(find.text('1%'), findsOneWidget);
       expect(find.text('35 °C'), findsOneWidget);
       expect(find.byKey(pcStatsErrorKey), findsNothing);
@@ -900,7 +1290,7 @@ void main() {
         ),
       );
       await _pumpFetch(tester);
-      expect(find.text('n/d'), findsNWidgets(4));
+      expect(find.text('n/a'), findsNWidgets(4));
       expect(find.byKey(pcStatsErrorKey), findsNothing);
       expect(find.byKey(pcStatsNoticeKey), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
@@ -1024,7 +1414,7 @@ void main() {
         tester.widget<Opacity>(find.byKey(pcStatsMetricsKey)).opacity,
         1.0,
       );
-      expect(find.text('Aggiornato ora'), findsOneWidget);
+      expect(find.text('Updated now'), findsOneWidget);
 
       fail = true;
       now = now.add(const Duration(seconds: 30));
@@ -1034,7 +1424,7 @@ void main() {
         tester.widget<Opacity>(find.byKey(pcStatsMetricsKey)).opacity,
         1.0,
       );
-      expect(find.text('Aggiornato 30 s fa'), findsOneWidget);
+      expect(find.text('Updated 30 s ago'), findsOneWidget);
 
       now = now.add(const Duration(seconds: 1));
       await tester.pump(const Duration(seconds: 2));
@@ -1043,7 +1433,7 @@ void main() {
         tester.widget<Opacity>(find.byKey(pcStatsMetricsKey)).opacity,
         0.55,
       );
-      expect(find.text('Ultimo dato: 31 s fa'), findsOneWidget);
+      expect(find.text('Last data: 31 s ago'), findsOneWidget);
       expect(find.text('12%'), findsOneWidget);
       expect(find.text(pcStatsUnreachableMessage), findsOneWidget);
 
@@ -1084,7 +1474,7 @@ void main() {
         await tester.pump();
         // Cached data is visible immediately (stale), then the error keeps it.
         expect(find.text('12%'), findsOneWidget);
-        expect(find.text('Ultimo dato: 40 s fa'), findsOneWidget);
+        expect(find.text('Last data: 40 s ago'), findsOneWidget);
         await _pumpFetch(tester);
         expect(find.text('12%'), findsOneWidget);
         expect(find.text(pcStatsUnreachableMessage), findsOneWidget);
@@ -1290,6 +1680,266 @@ void main() {
         await tester.pump();
         await tester.pump();
         expect(healthCalls, 1);
+
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets(
+      'reuses one owned client for polling and health checks and closes it in dispose',
+      (tester) async {
+        final adapter = _FakeAdapter(
+          _statsBody,
+          statusForPath: (path) => path == '/v1/health' ? 200 : 500,
+          bodyForPath: (path) => path == '/v1/health'
+              ? '{"status":"ok","version":"1.0.0"}'
+              : '{"error":"internal"}',
+        );
+        final created = <Dio>[];
+        Dio factory(Uri base, String pin) {
+          final dio = pcStatsDioWithAdapter(adapter);
+          dio.options.connectTimeout = pcStatsConnectTimeout;
+          dio.options.receiveTimeout = pcStatsReceiveTimeout;
+          created.add(dio);
+          return dio;
+        }
+
+        await tester.pumpWidget(
+          _host(
+            PcStatsTile(
+              w: _ctx({
+                'address': 'https://192.168.1.213:8765',
+                'refresh': '2',
+              }),
+              cache: PcStatsCache(),
+              clientFactory: factory,
+            ),
+          ),
+        );
+        await _pumpHttpFetch(tester);
+
+        expect(created, hasLength(1));
+        expect(adapter.requests, hasLength(1));
+        expect(adapter.requests.single.uri.path, '/v1/stats');
+        expect(adapter.closeCalls, 0);
+        expect(find.byKey(pcStatsVerifyKey), findsOneWidget);
+
+        await tester.tap(find.byKey(pcStatsVerifyKey));
+        await _pumpHttpFetch(tester);
+        expect(created, hasLength(1));
+        expect(adapter.requests, hasLength(2));
+        expect(adapter.requests.last.uri.path, '/v1/health');
+        expect(
+          find.text(
+            pcStatsConnectionOkMessage(
+              const PcStatsHealth(status: 'ok', version: '1.0.0'),
+            ),
+          ),
+          findsOneWidget,
+        );
+
+        await tester.pump(const Duration(seconds: 2));
+        await _pumpHttpFetch(tester);
+        expect(created, hasLength(1));
+        expect(adapter.requests, hasLength(3));
+        expect(adapter.requests.last.uri.path, '/v1/stats');
+        expect(adapter.closeCalls, 0);
+
+        await tester.pumpWidget(const SizedBox());
+        expect(adapter.closeCalls, 1);
+        expect(adapter.closed, isTrue);
+        expect(adapter.closedWithForce, isTrue);
+      },
+    );
+
+    testWidgets(
+      'recreates the client only for address or fingerprint changes and closes the old one',
+      (tester) async {
+        final adapters = <_FakeAdapter>[];
+        final created = <Dio>[];
+        Dio factory(Uri base, String pin) {
+          final adapter = _FakeAdapter(
+            _statsBody,
+            bodyForPath: (path) => path == '/v1/health'
+                ? '{"status":"ok","version":"1.0.0"}'
+                : _statsBody,
+          );
+          adapters.add(adapter);
+          final dio = pcStatsDioWithAdapter(adapter);
+          created.add(dio);
+          return dio;
+        }
+
+        await tester.pumpWidget(
+          _host(
+            PcStatsTile(
+              w: _ctx({
+                'address': 'https://192.168.1.10:8765',
+                'token': 'first-test-token',
+              }),
+              cache: PcStatsCache(),
+              clientFactory: factory,
+            ),
+          ),
+        );
+        await _pumpHttpFetch(tester);
+        expect(created, hasLength(1));
+        expect(adapters.single.requests, hasLength(1));
+
+        // Token and refresh changes reuse the same client.
+        await tester.pumpWidget(
+          _host(
+            PcStatsTile(
+              w: _ctx({
+                'address': 'https://192.168.1.10:8765',
+                'token': 'second-test-token',
+                'refresh': '5',
+              }),
+              cache: PcStatsCache(),
+              clientFactory: factory,
+            ),
+          ),
+        );
+        await _pumpHttpFetch(tester);
+        expect(created, hasLength(1));
+        expect(adapters.single.requests, hasLength(2));
+        expect(
+          adapters.single.requests.last.headers['Authorization'],
+          'Bearer second-test-token',
+        );
+
+        // The same fingerprint in a different input format reuses the client.
+        await tester.pumpWidget(
+          _host(
+            PcStatsTile(
+              w: _ctx({
+                'address': 'https://192.168.1.10:8765',
+                'token': 'second-test-token',
+                'refresh': '5',
+                'fingerprint': _fakeFingerprint.toUpperCase(),
+              }),
+              cache: PcStatsCache(),
+              clientFactory: factory,
+            ),
+          ),
+        );
+        await _pumpHttpFetch(tester);
+        expect(created, hasLength(1));
+        expect(adapters.single.requests, hasLength(3));
+        expect(adapters.single.closeCalls, 0);
+
+        // A different fingerprint closes the old client and creates a new one.
+        await tester.pumpWidget(
+          _host(
+            PcStatsTile(
+              w: _ctx({
+                'address': 'https://192.168.1.10:8765',
+                'token': 'second-test-token',
+                'refresh': '5',
+                'fingerprint': _fakeFingerprint2,
+              }),
+              cache: PcStatsCache(),
+              clientFactory: factory,
+            ),
+          ),
+        );
+        await _pumpHttpFetch(tester);
+        expect(created, hasLength(2));
+        expect(adapters[0].closeCalls, 1);
+        expect(adapters[0].closedWithForce, isTrue);
+        expect(adapters[1].requests, hasLength(1));
+
+        // A different address closes the second client and creates a third.
+        await tester.pumpWidget(
+          _host(
+            PcStatsTile(
+              w: _ctx({
+                'address': 'https://192.168.1.11:8765',
+                'token': 'second-test-token',
+                'refresh': '5',
+                'fingerprint': _fakeFingerprint2,
+              }),
+              cache: PcStatsCache(),
+              clientFactory: factory,
+            ),
+          ),
+        );
+        await _pumpHttpFetch(tester);
+        expect(created, hasLength(3));
+        expect(adapters[1].closeCalls, 1);
+        expect(adapters[1].closedWithForce, isTrue);
+        expect(adapters[2].requests, hasLength(1));
+
+        // An invalid address closes the current client and creates no new one.
+        await tester.pumpWidget(
+          _host(
+            PcStatsTile(
+              w: _ctx({
+                'address': 'https://127.0.0.1:8765',
+                'fingerprint': _fakeFingerprint2,
+              }),
+              cache: PcStatsCache(),
+              clientFactory: factory,
+            ),
+          ),
+        );
+        await _pumpFetch(tester);
+        expect(created, hasLength(3));
+        expect(adapters[2].closeCalls, 1);
+        expect(find.text(pcStatsInvalidAddressMessage), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox());
+        expect(adapters.map((adapter) => adapter.closeCalls).toList(), [
+          1,
+          1,
+          1,
+        ]);
+      },
+    );
+
+    testWidgets(
+      'does not create a client for invalid configuration or injected fetchers',
+      (tester) async {
+        var created = 0;
+        Dio factory(Uri base, String pin) {
+          created++;
+          return pcStatsDioWithAdapter(_FakeAdapter(_statsBody));
+        }
+
+        Future<PcStatsSnapshot> fetcher(DashboardWidgetContext w) async =>
+            PcStatsSnapshot.parse(_statsBody);
+        Future<PcStatsHealth> healthFetcher(DashboardWidgetContext w) async =>
+            const PcStatsHealth(status: 'ok', version: '1.0.0');
+
+        await tester.pumpWidget(
+          _host(
+            PcStatsTile(
+              w: _ctx({'address': 'https://127.0.0.1:8765'}),
+              cache: PcStatsCache(),
+              fetcher: fetcher,
+              healthFetcher: healthFetcher,
+              clientFactory: factory,
+            ),
+          ),
+        );
+        await _pumpFetch(tester);
+        expect(created, 0);
+        expect(find.text(pcStatsInvalidAddressMessage), findsOneWidget);
+
+        await tester.pumpWidget(
+          _host(
+            PcStatsTile(
+              w: _ctx({'address': 'https://192.168.1.213:8765'}),
+              cache: PcStatsCache(),
+              fetcher: fetcher,
+              healthFetcher: healthFetcher,
+              clientFactory: factory,
+            ),
+          ),
+        );
+        await _pumpFetch(tester);
+        expect(created, 0);
+        expect(find.text('12%'), findsOneWidget);
 
         await tester.pumpWidget(const SizedBox());
       },
@@ -1565,7 +2215,7 @@ void main() {
             );
             await _pumpFetch(tester);
             expect(tester.takeException(), isNull, reason: reason);
-            expect(find.text('n/d'), findsNWidgets(4));
+            expect(find.text('n/a'), findsNWidgets(4));
             expect(find.byKey(pcStatsNoticeKey), findsOneWidget);
             await clear();
 
@@ -1597,10 +2247,10 @@ void main() {
               0.55,
             );
             expect(find.text('3%'), findsOneWidget);
-            expect(find.text('n/d'), findsOneWidget);
+            expect(find.text('n/a'), findsOneWidget);
             expect(find.byKey(pcStatsErrorKey), findsOneWidget);
             expect(find.byKey(pcStatsNoticeKey), findsOneWidget);
-            expect(find.text('Ultimo dato: 31 s fa'), findsOneWidget);
+            expect(find.text('Last data: 31 s ago'), findsOneWidget);
             await clear();
           }
         }

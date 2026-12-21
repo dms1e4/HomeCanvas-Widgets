@@ -1,12 +1,15 @@
-/// Parser del contratto JSON schema 1 di PFMonitor (vedi `docs/api.md`).
+/// Pure Dart parser for the PFMonitor JSON schema 1 contract (see
+/// `docs/api.md`).
 ///
-/// File puro Dart, senza dipendenze da Flutter: è condiviso dal parser del
-/// widget e dai test iniziali della Fase 1.
+/// Contains no HTTP, Flutter, Dio or HomeCanvas imports: it only parses and
+/// validates `/v1/health` and `/v1/stats` JSON bodies. The HTTP client (Dio,
+/// 2/4 s timeouts, redirects disabled), TLS leaf-certificate pinning and
+/// optional Bearer token are implemented in `dms1e4_pc_stats.dart`.
 library;
 
 import 'dart:convert';
 
-/// Versione dello schema supportata da questo client.
+/// Contract schema version supported by this client.
 const int pcStatsSchema = 1;
 
 const String pcStatsIssueCpuUsageUnavailable = 'cpu_usage_unavailable';
@@ -14,7 +17,7 @@ const String pcStatsIssueCpuTempUnavailable = 'cpu_temp_unavailable';
 const String pcStatsIssueGpuUsageUnavailable = 'gpu_usage_unavailable';
 const String pcStatsIssueGpuTempUnavailable = 'gpu_temp_unavailable';
 
-/// Codici documentati di `issues`. Codici sconosciuti sono tollerati.
+/// Documented `issues` codes. Unknown codes are tolerated.
 const List<String> pcStatsKnownIssues = <String>[
   pcStatsIssueCpuUsageUnavailable,
   pcStatsIssueCpuTempUnavailable,
@@ -32,7 +35,7 @@ final RegExp _utcTimePattern = RegExp(
   r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$',
 );
 
-/// Risposta non valida: JSON malformato, campi mancanti, tipi o valori errati.
+/// Invalid response: malformed JSON, missing fields, wrong types or values.
 class PcStatsFormatException implements FormatException {
   PcStatsFormatException(this.message, [this.source, this.offset]);
 
@@ -49,7 +52,7 @@ class PcStatsFormatException implements FormatException {
   String toString() => 'PcStatsFormatException: $message';
 }
 
-/// Il campo `schema` è un intero diverso da quello supportato (1).
+/// The `schema` field is an integer other than the supported one (1).
 class PcStatsUnsupportedSchemaException implements Exception {
   const PcStatsUnsupportedSchemaException(this.schema);
 
@@ -57,11 +60,11 @@ class PcStatsUnsupportedSchemaException implements Exception {
 
   @override
   String toString() =>
-      'PcStatsUnsupportedSchemaException: schema $schema non supportato (supportato: $pcStatsSchema)';
+      'PcStatsUnsupportedSchemaException: unsupported schema $schema (supported: $pcStatsSchema)';
 }
 
-/// Risposta di `GET /v1/health` (stato e versione dell'host, nessun dato
-/// hardware o di rete).
+/// Response of `GET /v1/health` (host status and version, no hardware or
+/// network data).
 class PcStatsHealth {
   const PcStatsHealth({required this.status, required this.version});
 
@@ -70,27 +73,27 @@ class PcStatsHealth {
 
   bool get isOk => status == 'ok';
 
-  /// Analizza il corpo di `GET /v1/health` secondo `docs/api.md`.
+  /// Parses the `GET /v1/health` body according to `docs/api.md`.
   ///
-  /// Lancia [PcStatsFormatException] se il JSON o i campi non sono validi.
+  /// Throws [PcStatsFormatException] if the JSON or fields are invalid.
   static PcStatsHealth parse(String body) {
     final Object? decoded;
     try {
       decoded = jsonDecode(body);
     } on FormatException catch (e) {
-      throw PcStatsFormatException('Body non è JSON valido: ${e.message}');
+      throw PcStatsFormatException('Body is not valid JSON: ${e.message}');
     }
     if (decoded is! Map<String, dynamic>) {
-      throw PcStatsFormatException('La radice deve essere un oggetto JSON.');
+      throw PcStatsFormatException('The root must be a JSON object.');
     }
     final status = decoded['status'];
     if (status is! String || status != 'ok') {
-      throw PcStatsFormatException("'status' deve essere 'ok'.");
+      throw PcStatsFormatException("'status' must be 'ok'.");
     }
     final version = decoded['version'];
     if (version is! String || version.trim().isEmpty || version.length > 64) {
       throw PcStatsFormatException(
-        "'version' deve essere una stringa non vuota (max 64 caratteri).",
+        "'version' must be a non-empty string (max 64 characters).",
       );
     }
     return PcStatsHealth(status: status, version: version.trim());
@@ -121,7 +124,7 @@ class PcGpuStats {
   final double? usage;
   final double? temp;
 
-  /// `core`, `hotspot` o `null` (quando `temp` è `null`).
+  /// `core`, `hotspot` or `null` (when `temp` is `null`).
   final String? tempKind;
 }
 
@@ -138,7 +141,7 @@ class PcStatsSnapshot {
   final int schema;
   final String host;
 
-  /// Istante del campionamento, in UTC.
+  /// Sampling instant, in UTC.
   final DateTime time;
   final PcCpuStats cpu;
   final PcGpuStats gpu;
@@ -146,28 +149,28 @@ class PcStatsSnapshot {
 
   bool hasIssue(String code) => issues.contains(code);
 
-  /// Vero se la temperatura CPU manca (es. `cpu_temp_unavailable`).
+  /// True when CPU temperature is missing (e.g. `cpu_temp_unavailable`).
   bool get cpuTempAvailable => cpu.temp != null;
 
-  /// Analizza il corpo di `GET /v1/stats` secondo `docs/api.md`.
+  /// Parses the `GET /v1/stats` body according to `docs/api.md`.
   ///
-  /// Lancia [PcStatsUnsupportedSchemaException] se `schema` è un intero
-  /// diverso da 1, [PcStatsFormatException] per ogni altra non conformità.
+  /// Throws [PcStatsUnsupportedSchemaException] if `schema` is an integer
+  /// other than 1, [PcStatsFormatException] for any other non-conformity.
   static PcStatsSnapshot parse(String body) {
     final Object? decoded;
     try {
       decoded = jsonDecode(body);
     } on FormatException catch (e) {
-      throw PcStatsFormatException('Body non è JSON valido: ${e.message}');
+      throw PcStatsFormatException('Body is not valid JSON: ${e.message}');
     }
     if (decoded is! Map<String, dynamic>) {
-      throw PcStatsFormatException('La radice deve essere un oggetto JSON.');
+      throw PcStatsFormatException('The root must be a JSON object.');
     }
     final root = decoded;
 
     final schema = root['schema'];
     if (schema is! int) {
-      throw PcStatsFormatException("'schema' deve essere un intero.");
+      throw PcStatsFormatException("'schema' must be an integer.");
     }
     if (schema != pcStatsSchema) {
       throw PcStatsUnsupportedSchemaException(schema);
@@ -178,19 +181,19 @@ class PcStatsSnapshot {
         hostValue.trim().isEmpty ||
         hostValue.length > pcStatsMaxHostLength) {
       throw PcStatsFormatException(
-        "'host' deve essere una stringa non vuota (max $pcStatsMaxHostLength caratteri).",
+        "'host' must be a non-empty string (max $pcStatsMaxHostLength characters).",
       );
     }
 
     final timeValue = _require(root, 'time', 'time');
     if (timeValue is! String) {
-      throw PcStatsFormatException("'time' deve essere una stringa.");
+      throw PcStatsFormatException("'time' must be a string.");
     }
     final time = _parseUtcTime(timeValue);
 
     final cpuValue = _require(root, 'cpu', 'cpu');
     if (cpuValue is! Map<String, dynamic>) {
-      throw PcStatsFormatException("'cpu' deve essere un oggetto.");
+      throw PcStatsFormatException("'cpu' must be an object.");
     }
     final cpu = PcCpuStats(
       name: _readNullableString(cpuValue, 'name', 'cpu.name'),
@@ -200,15 +203,15 @@ class PcStatsSnapshot {
 
     final gpuValue = _require(root, 'gpu', 'gpu');
     if (gpuValue is! Map<String, dynamic>) {
-      throw PcStatsFormatException("'gpu' deve essere un oggetto.");
+      throw PcStatsFormatException("'gpu' must be an object.");
     }
     final gpuTemp = _readTemp(gpuValue, 'temp', 'gpu.temp');
     var gpuTempKind = _readTempKind(gpuValue);
     if (gpuTemp == null) {
-      gpuTempKind = null; // normalizzato: nessuna temperatura, nessun tipo
+      gpuTempKind = null; // normalized: no temperature, no kind
     } else if (gpuTempKind == null) {
       throw PcStatsFormatException(
-        "'gpu.tempKind' deve essere 'core' o 'hotspot' quando 'gpu.temp' è presente.",
+        "'gpu.tempKind' must be 'core' or 'hotspot' when 'gpu.temp' is present.",
       );
     }
     final gpu = PcGpuStats(
@@ -235,7 +238,7 @@ DateTime _parseUtcTime(String value) {
   final match = _utcTimePattern.firstMatch(value);
   if (match == null) {
     throw PcStatsFormatException(
-      "'time' deve essere UTC nel formato YYYY-MM-DDTHH:MM:SSZ.",
+      "'time' must be UTC in the format YYYY-MM-DDTHH:MM:SSZ.",
     );
   }
   int part(int group) => int.parse(match.group(group)!);
@@ -252,14 +255,14 @@ DateTime _parseUtcTime(String value) {
       parsed.hour != hour ||
       parsed.minute != minute ||
       parsed.second != second) {
-    throw PcStatsFormatException("'time' non è una data UTC valida.");
+    throw PcStatsFormatException("'time' is not a valid UTC date.");
   }
   return parsed;
 }
 
 Object? _require(Map<String, dynamic> parent, String key, String what) {
   if (!parent.containsKey(key)) {
-    throw PcStatsFormatException("Proprietà obbligatoria mancante: '$what'.");
+    throw PcStatsFormatException("Missing required property: '$what'.");
   }
   return parent[key];
 }
@@ -271,7 +274,7 @@ String? _readNullableString(
 ) {
   final value = _require(parent, key, what);
   if (value == null || value is String) return value as String?;
-  throw PcStatsFormatException("'$what' deve essere una stringa o null.");
+  throw PcStatsFormatException("'$what' must be a string or null.");
 }
 
 double? _readNullableNumber(
@@ -282,11 +285,11 @@ double? _readNullableNumber(
   final value = _require(parent, key, what);
   if (value == null) return null;
   if (value is! num) {
-    throw PcStatsFormatException("'$what' deve essere un numero o null.");
+    throw PcStatsFormatException("'$what' must be a number or null.");
   }
   final number = value.toDouble();
   if (!number.isFinite) {
-    throw PcStatsFormatException("'$what' deve essere un numero finito.");
+    throw PcStatsFormatException("'$what' must be a finite number.");
   }
   return number;
 }
@@ -295,7 +298,7 @@ double? _readUsage(Map<String, dynamic> parent, String key, String what) {
   final value = _readNullableNumber(parent, key, what);
   if (value != null && (value < pcStatsMinUsage || value > pcStatsMaxUsage)) {
     throw PcStatsFormatException(
-      "'$what' deve essere nell'intervallo [$pcStatsMinUsage, $pcStatsMaxUsage].",
+      "'$what' must be in the range [$pcStatsMinUsage, $pcStatsMaxUsage].",
     );
   }
   return value;
@@ -305,7 +308,7 @@ double? _readTemp(Map<String, dynamic> parent, String key, String what) {
   final value = _readNullableNumber(parent, key, what);
   if (value != null && (value < pcStatsMinTemp || value > pcStatsMaxTemp)) {
     throw PcStatsFormatException(
-      "'$what' deve essere nell'intervallo [$pcStatsMinTemp, $pcStatsMaxTemp].",
+      "'$what' must be in the range [$pcStatsMinTemp, $pcStatsMaxTemp].",
     );
   }
   return value;
@@ -316,7 +319,7 @@ String? _readTempKind(Map<String, dynamic> gpu) {
   if (value == null) return null;
   if (value == 'core' || value == 'hotspot') return value as String;
   throw PcStatsFormatException(
-    "'gpu.tempKind' deve essere 'core', 'hotspot' o null.",
+    "'gpu.tempKind' must be 'core', 'hotspot' or null.",
   );
 }
 
@@ -324,12 +327,12 @@ List<String> _readIssues(Map<String, dynamic> root) {
   if (!root.containsKey('issues')) return const <String>[];
   final value = root['issues'];
   if (value is! List) {
-    throw PcStatsFormatException("'issues' deve essere un array di stringhe.");
+    throw PcStatsFormatException("'issues' must be an array of strings.");
   }
   final result = <String>[];
   for (final item in value) {
     if (item is! String) {
-      throw PcStatsFormatException("'issues' deve contenere solo stringhe.");
+      throw PcStatsFormatException("'issues' must contain only strings.");
     }
     result.add(item);
   }
