@@ -743,10 +743,20 @@ void main() {
         expect(pcStatsHttpErrorMessage(404), contains('HTTP 404'));
         expect(pcStatsHttpErrorMessage(500), contains('address'));
         expect(pcStatsHttpErrorMessage(500), contains('version'));
-        expect(pcStatsCpuTempUnavailableNote, contains('cpu_temp_unavailable'));
-        expect(pcStatsCpuTempUnavailableNote, contains('n/a'));
-        expect(pcStatsCpuTempUnavailableNote, contains('PawnIO'));
+        expect(pcStatsCpuTempUnavailableNote, 'CPU temperature unavailable');
+        expect(
+          pcStatsCpuTempUnavailableNote,
+          isNot(contains('cpu_temp_unavailable')),
+        );
+        expect(pcStatsCpuTempUnavailableNote, isNot(contains('PawnIO')));
+        expect(pcStatsCpuTempUnavailableNote, isNot(contains('ACL')));
         expect(pcStatsCpuTempUnavailableNote, isNot(contains('n/d')));
+        expect(
+          pcStatsCpuTempUnavailableTooltip,
+          contains('cpu_temp_unavailable'),
+        );
+        expect(pcStatsCpuTempUnavailableTooltip, contains('PawnIO'));
+        expect(pcStatsCpuTempUnavailableTooltip, contains('ACL'));
         expect(
           pcStatsCpuTempUnavailableTooltip,
           contains('install.ps1 -Verify'),
@@ -1275,8 +1285,21 @@ void main() {
       expect(find.byKey(pcStatsErrorKey), findsNothing);
       expect(find.byKey(pcStatsNoticeKey), findsOneWidget);
       expect(find.text(pcStatsCpuTempUnavailableNote), findsOneWidget);
-      expect(find.textContaining('cpu_temp_unavailable'), findsOneWidget);
+      expect(find.text('CPU temperature unavailable'), findsOneWidget);
+      expect(find.textContaining('cpu_temp_unavailable'), findsNothing);
+      expect(find.textContaining('PawnIO'), findsNothing);
+      expect(find.textContaining('ACL'), findsNothing);
       expect(find.text(pcStatsCpuTempUnavailableTooltip), findsNothing);
+      final noticeTooltip = tester.widget<Tooltip>(
+        find.ancestor(
+          of: find.byKey(pcStatsNoticeKey),
+          matching: find.byType(Tooltip),
+        ),
+      );
+      expect(noticeTooltip.message, pcStatsCpuTempUnavailableTooltip);
+      await tester.longPress(find.byKey(pcStatsNoticeKey));
+      await tester.pumpAndSettle();
+      expect(find.text(pcStatsCpuTempUnavailableTooltip), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
 
@@ -2252,6 +2275,71 @@ void main() {
             expect(find.byKey(pcStatsNoticeKey), findsOneWidget);
             expect(find.text('Last data: 31 s ago'), findsOneWidget);
             await clear();
+          }
+        }
+      },
+    );
+
+    testWidgets(
+      'shows the simple CPU temperature note across sizes and text scales',
+      (tester) async {
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        const sizes = <String, Size>{
+          '2x2': Size(220, 190),
+          '3x3': Size(360, 340),
+          '4x2': Size(440, 190),
+          '6x2': Size(660, 190),
+          '12x2': Size(1320, 190),
+          '2x4': Size(220, 380),
+          '2x6': Size(220, 570),
+          '2x8': Size(220, 760),
+          '12x8': Size(1800, 1100),
+        };
+        for (final entry in sizes.entries) {
+          tester.view.physicalSize = Size(
+            entry.value.width + 40,
+            entry.value.height + 40,
+          );
+          tester.view.devicePixelRatio = 1.0;
+          for (final scale in <double>[1.0, 1.6, 2.0]) {
+            final reason = '${entry.key} @ $scale';
+            await tester.pumpWidget(
+              _host(
+                PcStatsTile(
+                  w: _ctx({'address': 'https://192.168.1.213:8765'}),
+                  cache: PcStatsCache(),
+                  fetcher: (_) async =>
+                      PcStatsSnapshot.parse(_missingCpuTempBody),
+                ),
+                size: entry.value,
+                textScale: scale,
+              ),
+            );
+            await _pumpFetch(tester);
+            expect(tester.takeException(), isNull, reason: reason);
+            expect(find.text('3%'), findsOneWidget, reason: reason);
+            expect(find.text('n/a'), findsOneWidget, reason: reason);
+            expect(find.text('1%'), findsOneWidget, reason: reason);
+            expect(find.text('35 °C'), findsOneWidget, reason: reason);
+            expect(find.byKey(pcStatsErrorKey), findsNothing, reason: reason);
+            expect(find.byKey(pcStatsNoticeKey), findsOneWidget, reason: reason);
+            expect(
+              find.text(pcStatsCpuTempUnavailableNote),
+              findsOneWidget,
+              reason: reason,
+            );
+            expect(
+              find.textContaining('cpu_temp_unavailable'),
+              findsNothing,
+              reason: reason,
+            );
+            expect(
+              find.textContaining('PawnIO'),
+              findsNothing,
+              reason: reason,
+            );
+            await tester.pumpWidget(const SizedBox());
           }
         }
       },

@@ -1,9 +1,10 @@
-// HomeCanvas widget "PC stats" (Phase 4, issue #21).
+// HomeCanvas widget "PC stats" (Phase 4, dms1e4/PFMonitor#21).
 //
 // Shows CPU and GPU usage and temperatures of a Windows PC read over HTTPS
 // from the local host. Only HTTPS URLs with an explicit port and an RFC 1918
 // private IPv4 address (10/8, 172.16/12, 192.168/16) are accepted; loopback,
-// link-local, public and obfuscated addresses are rejected (#61).
+// link-local, public and obfuscated addresses are rejected
+// (dms1e4/PFMonitor#61).
 //
 // The tile owns one pinned HomeCanvas HTTP client (2/4 s timeouts, redirects
 // disabled) for its lifetime, reuses it for polling and manual connection
@@ -11,7 +12,7 @@
 // and closes it in dispose. Polls only while the tile is visible and keeps the
 // last valid reading per address in memory (LRU cache, 16 destinations). The
 // TLS handshake trusts only the PC's leaf certificate, pinned by its SHA-256
-// fingerprint in the tile settings (#57).
+// fingerprint in the tile settings (dms1e4/PFMonitor#57).
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -109,13 +110,14 @@ String get pcStatsVerifyingMessage =>
     tr('widget.dms1e4_pc_stats.checkingConnection', 'Checking connection…');
 String get pcStatsCpuTempUnavailableNote => tr(
   'widget.dms1e4_pc_stats.cpuTempUnavailableNote',
-  'cpu_temp_unavailable · CPU temperature n/a (PawnIO/ACL unavailable).',
+  'CPU temperature unavailable',
 );
 String get pcStatsCpuTempUnavailableTooltip => tr(
   'widget.dms1e4_pc_stats.cpuTempUnavailableTooltip',
-  'CPU temperature unavailable (cpu_temp_unavailable): install PawnIO '
-      'separately with consent and verify the ACL with install.ps1 -Verify. See '
-      'https://github.com/dms1e4/PFMonitor.',
+  'CPU temperature is not available (cpu_temp_unavailable). The optional '
+      'PawnIO driver or its access permissions (ACL) may not be set up. To '
+      'enable it, install PawnIO separately with consent and check the ACL '
+      'with install.ps1 -Verify. See https://github.com/dms1e4/PFMonitor.',
 );
 
 String pcStatsHttpErrorMessage(int? status) => tr(
@@ -405,7 +407,7 @@ bool _isPrivateIpv4(String host) {
   // RFC 1918 private ranges only: 10.0.0.0/8, 172.16.0.0/12 and
   // 192.168.0.0/16. Loopback (127.0.0.0/8), link-local (169.254.0.0/16),
   // public addresses and IPv6/IPv4-mapped forms are rejected even outside
-  // tests (#61).
+  // tests (dms1e4/PFMonitor#61).
   return first == 10 ||
       (first == 172 && second >= 16 && second <= 31) ||
       (first == 192 && second == 168);
@@ -600,7 +602,7 @@ Future<String> _fetchPcStatsBody(
 /// Reads `GET /v1/stats` from the configured host and parses the response.
 ///
 /// The widget tile passes its owned [dio] so polling never creates a client
-/// per request (#61).
+/// per request (dms1e4/PFMonitor#61).
 Future<PcStatsSnapshot> fetchPcStats(
   DashboardWidgetContext w, {
   Dio? dio,
@@ -612,7 +614,8 @@ Future<PcStatsSnapshot> fetchPcStats(
 /// Reads `GET /v1/health` from the configured host: explicit check of
 /// reachability, TLS and authentication without sampling sensors.
 ///
-/// The widget tile reuses the same owned [dio] as polling (#61).
+/// The widget tile reuses the same owned [dio] as polling
+/// (dms1e4/PFMonitor#61).
 Future<PcStatsHealth> fetchPcStatsHealth(
   DashboardWidgetContext w, {
   Dio? dio,
@@ -736,7 +739,8 @@ class PcStatsTile extends StatefulWidget {
 
   /// Pinned HTTP client factory replaceable in tests (default:
   /// [pcStatsHttpClient]). The tile owns at most one client per validated
-  /// address/fingerprint pair and closes it in [dispose] (#61).
+  /// address/fingerprint pair and closes it in [dispose]
+  /// (dms1e4/PFMonitor#61).
   final Dio Function(Uri base, String pin)? clientFactory;
 
   /// Cache replaceable in tests (default: [pcStatsCache]).
@@ -1705,6 +1709,7 @@ class _PcStatsDataView extends StatelessWidget {
                     theme: theme,
                     error: error?.message,
                     note: cpuTempUnavailableNote,
+                    noteTooltip: pcStatsCpuTempUnavailableTooltip,
                     plan: footerPlan,
                   ),
                 ],
@@ -2144,12 +2149,14 @@ class _PcStatsFooter extends StatelessWidget {
     required this.theme,
     required this.error,
     required this.note,
+    required this.noteTooltip,
     required this.plan,
   });
 
   final DashboardTheme theme;
   final String? error;
   final String? note;
+  final String noteTooltip;
   final _PcStatsFooterPlan plan;
 
   @override
@@ -2178,6 +2185,7 @@ class _PcStatsFooter extends StatelessWidget {
             child: _NoticeLine(
               theme: theme,
               message: note!,
+              tooltip: noteTooltip,
               fontSize: plan.baseSize,
               maxLines: plan.maxLines,
               iconSize: plan.iconSize,
@@ -2238,6 +2246,7 @@ class _NoticeLine extends StatelessWidget {
   const _NoticeLine({
     required this.theme,
     required this.message,
+    required this.tooltip,
     required this.fontSize,
     required this.maxLines,
     required this.iconSize,
@@ -2246,6 +2255,7 @@ class _NoticeLine extends StatelessWidget {
 
   final DashboardTheme theme;
   final String message;
+  final String tooltip;
   final double fontSize;
   final int maxLines;
   final double iconSize;
@@ -2254,7 +2264,7 @@ class _NoticeLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Tooltip(
-      message: pcStatsCpuTempUnavailableTooltip,
+      message: tooltip,
       child: Row(
         children: [
           Icon(Icons.info_outline, size: iconSize, color: theme.textSecondary),
